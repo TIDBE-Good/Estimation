@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Management commands for Shankar Timber Mart.
+
+  python manage.py run                 # start the app (Waitress if installed, else Flask server)
+  python manage.py init                # create database, catalogue and admin account
+  python manage.py demo                # load SAMPLE prices + demo employee/customers/estimates (testing only)
+  python manage.py create-user USERNAME "Full Name" [--admin]
+  python manage.py reset-password USERNAME
+  python manage.py backup [PATH]
+"""
+import argparse
+import getpass
+import os
+import sqlite3
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from app import create_app  # noqa: E402
+from app.auth import hash_password, validate_password  # noqa: E402
+from app.db import connect  # noqa: E402
+from app.util import ApiError, now, now_str  # noqa: E402
+
+
+def cmd_run(args):
+    app = create_app()
+    host = args.host or os.environ.get("HOST", "0.0.0.0")
+    port = int(args.port or os.environ.get("PORT", "8000"))
+    try:
+        from waitress import serve
+    except ImportError:
+        serve = None
+    print(f"\n  Shankar Timber Mart is running →  http://localhost:{port}")
+    print("  (other computers/phones on the same Wi-Fi: http://<this-computer-IP>:%d)\n" % port)
+    if serve and not args.dev:
+        serve(app, host=host, port=port, threads=8)
+    else:
+        app.run(host=host, port=port, debug=args.dev, threaded=True)
+
+
+def cmd_init(args):
+    app = create_app()
+    print("Database ready:", app.config["DATABASE"])
+    print("Admin login: username 'admin' (password from ADMIN_PASSWORD in .env, default Admin@123 — change it!)")
+
+
+def _ask_password(prompt="New password: "):
+    while True:
+        pw = getpass.getpass(prompt)
+        try:
+            validate_password(pw)
+        except ApiError as e:
+            print(" ", e.message)
+            continue
+        if getpass.getpass("Repeat password: ") != pw:
+            print("  Passwords do not match")
+            continue
+        return pw
+
+
+def cmd_create_user(args):
+    app = create_app()
+    conn = connect(app.config["DATABASE"])
+    if conn.execute("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE", (args.username,)).fetchone():
+        sys.exit("That username already exists")
+    pw = args.password or _ask_password()
+    validate_password(pw)
+    conn.execute("INSERT INTO users(username, full_name, role, password_hash, created_at) VALUES (?,?,?,?,?)",
+                 (args.username.lower(), args.full_name, "admin" if args.admin else "employee", hash_password(pw),
+                  now_str()))
+    print("User created:", args.username)
+
+
+def cmd_reset_password(args):
+    app = create_app()
+    conn = connect(app.config["DATABASE"])
+    u = conn.execute("SELECT id FROM users WHERE username = ? COLLATE NOCASE", (args.username,)).fetchone()
+    if not u:
+        sys.exit("No such user")
+    pw = args.password or _ask_password()
+    validate_password(pw)
+    conn.execute("UPDATE users SET password_hash = ?, is_active = 1, session_version = session_version + 1 "
+                 "WHERE id = ?", (hash_password(pw), u[0]))
+    print("Password reset and account activated for", args.username)
+
+
+def cmd_backup(args):
+    app = create_app()
+    path = args.path or os.path.join(app.config["BACKUP_DIR"], f"manual_{now().strftime('%Y%m%d_%H%M%S')}.db")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    src = sqlite3.connect(app.config["DATABASE"])
+    dst = sqlite3.connect(path)
+    with dst:
+        src.backup(dst)
+    print("Backup written to", path)
+
+
+def cmd_demo(args):
+    from demo_data import load_demo
+    load_demo(create_app())
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Shankar Timber Mart management")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--host")
+    r.add_argument("--port")
+    r.add_argument("--dev", action="store_true", help="Flask debug server with auto-reload")
+    r.set_defaults(fn=cmd_run)
+    sub.add_parser("init").set_defaults(fn=cmd_init)
+    sub.add_parser("demo").set_defaults(fn=cmd_demo)
+    c = sub.add_parser("create-user")
+    c.add_argument("username")
+    c.add_argument("full_name")
+    c.add_argument("--admin", action="store_true")
+    c.add_argument("--password")
+    c.set_defaults(fn=cmd_create_user)
+    rp = sub.add_parser("reset-password")
+    rp.add_argument("username")
+    rp.add_argument("--password")
+    rp.set_defaults(fn=cmd_reset_password)
+    b = sub.add_parser("backup")
+    b.add_argument("path", nargs="?")
+    b.set_defaults(fn=cmd_backup)
+    args = ap.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

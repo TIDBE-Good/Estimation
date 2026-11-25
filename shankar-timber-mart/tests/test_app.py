@@ -1,0 +1,620 @@
+"""End-to-end API tests: GST maths, RBAC, workflows, validation, security, PDFs, reports."""
+import os
+import sys
+from decimal import Decimal
+
+import pytest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from app import create_app  # noqa: E402
+from app.calc import apportion, compute, measure_for  # noqa: E402
+from app.util import amount_in_words, gstin_checksum_char, inr, normalize_gstin, ApiError  # noqa: E402
+
+
+class Client:
+    def __init__(self, app):
+        self.c = app.test_client()
+        self.tok = self.c.get("/api/auth/csrf").get_json()["csrf"]
+
+    def login(self, u, p):
+        r = self.c.post("/api/auth/login", json={"username": u, "password": p})
+        if r.status_code == 200:
+            self.tok = r.get_json()["csrf"]
+        return r
+
+    def req(self, method, url, data=None, csrf=True):
+        h = {"X-CSRF-Token": self.tok} if csrf else {}
+        return getattr(self.c, method)(url, json=data, headers=h)
+
+    def get(self, url):
+        return self.c.get(url)
+
+    def ok(self, method, url, data=None):
+        r = self.req(method, url, data)
+        assert r.status_code in (200, 201), (url, r.status_code, r.get_json())
+        return r.get_json()
+
+
+@pytest.fixture()
+def app(tmp_path, monkeypatch):
+    monkeypatch.setenv("INSTANCE_DIR", str(tmp_path))
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    return create_app({"TESTING": True})
+
+
+@pytest.fixture()
+def admin(app):
+    c = Client(app)
+    assert c.login("admin", "Admin@123").status_code == 200
+    return c
+
+
+def make_employee(admin, app, username="emp1", **perms):
+    data = {"username": username, "full_name": "Emp " + username, "password": "Employee@123"}
+    data.update(perms)
+    admin.ok("post", "/api/admin/users", data)
+    c = Client(app)
+    assert c.login(username, "Employee@123").status_code == 200
+    return c
+
+
+def product(admin, name):
+    return next(p for p in admin.ok("get", "/api/catalog?all=1")["products"] if p["name"] == name)
+
+
+def set_prices(admin):
+    ply = product(admin, "Commercial Plywood")
+    v = {x["name"]: x["id"] for x in ply["variants"]}
+    flush = product(admin, "Flush Door")
+    transport = product(admin, "Transportation")
+    teak = product(admin, "Burma Teak")
+    admin.ok("put", "/api/admin/price-list", {"products": [
+        {"product_id": ply["id"], "price": 80, "variants": [{"id": v["18 mm"], "price": 88}, {"id": v["12 mm"], "price": 64}]},
+        {"product_id": flush["id"], "price": 210},
+        {"product_id": transport["id"], "price_mode": "range", "price": 600, "min_price": 300, "max_price": 3000},
+        {"product_id": teak["id"], "price": 4800},
+    ]})
+    return {"ply": ply["id"], "ply18": v["18 mm"], "ply12": v["12 mm"], "flush": flush["id"],
+            "flush32": next(x["id"] for x in flush["variants"] if x["name"] == "32 mm"),
+            "transport": transport["id"], "teak": teak["id"]}
+
+
+def new_customer(c, phone="9876543210", state="Tamil Nadu", **kw):
+    data = {"name": "Test Customer", "phone": phone, "state": state, "address": "1 Test Street"}
+    data.update(kw)
+    return c.ok("post", "/api/customers", data)["customer"]
+
+
+# ------------------------------------------------------------------ pure calculation tests
+def L(gross, rate):
+    return {"gross": Decimal(str(gross)), "gst_rate": Decimal(str(rate)), "pricing_basis": "unit", "unit": "nos"}
+
+
+def test_measures():
+    assert measure_for("unit", 3) == Decimal("3.000")
+    assert measure_for("sqft", 10, 8, 4) == Decimal("320.000")
+    # timber: 10 ft x 6 in x 4 in / 144 = 1.6667 cft per piece
+    assert measure_for("cft", 3, 10, 6, 4) == Decimal("5.000")
+    assert measure_for("rft", 20, 7) == Decimal("140.000")
+
+
+def test_gst_intra_split():
+    lines, t = compute([L(1000, 18)], supply_type="intra")
+    assert t["cgst"] == Decimal("90.00") and t["sgst"] == Decimal("90.00") and t["igst"] == 0
+    assert t["grand_total"] == Decimal("1180.00")
+
+
+def test_gst_inter_igst():
+    lines, t = compute([L(1000, 18)], supply_type="inter")
+    assert t["igst"] == Decimal("180.00") and t["cgst"] == 0 and t["sgst"] == 0
+
+
+def test_mixed_rates_and_discount_apportion():
+    lines, t = compute([L(1000, 18), L(500, 5), L(333.33, 12)], "percent", 10, "intra")
+    assert t["subtotal"] == Decimal("1833.33")
+    assert t["discount_amount"] == Decimal("183.33")
+    assert sum(l["discount"] for l in lines) == t["discount_amount"]
+    assert t["taxable_amount"] == t["subtotal"] - t["discount_amount"]
+    # each line taxed at its own rate on its discounted value
+    for l in lines:
+        half = (l["taxable"] * l["gst_rate"] / 2 / 100).quantize(Decimal("0.01"))
+        assert l["cgst"] == half == l["sgst"]
+    assert t["grand_total"] == t["grand_total"].quantize(Decimal("1"))
+    assert abs(t["round_off"]) <= Decimal("0.50")
+
+
+def test_amount_discount_cannot_exceed_subtotal():
+    with pytest.raises(ApiError):
+        compute([L(100, 18)], "amount", 101, "intra")
+
+
+def test_apportion_exact():
+    parts = apportion(Decimal("100.00"), [Decimal(1), Decimal(1), Decimal(1)])
+    assert sum(parts) == Decimal("100.00")
+
+
+def test_round_off_half_up():
+    lines, t = compute([L("100.42", 0)], supply_type="intra")
+    assert t["grand_total"] == Decimal("100.00") and t["round_off"] == Decimal("-0.42")
+    lines, t = compute([L("100.50", 0)], supply_type="intra")
+    assert t["grand_total"] == Decimal("101.00")
+
+
+def test_words_and_format():
+    assert amount_in_words(123456.5) == "Rupees One Lakh Twenty Three Thousand Four Hundred Fifty Six and Fifty Paise Only"
+    assert inr(12345678.9) == "1,23,45,678.90"
+
+
+def test_gstin_validation():
+    base = "33AAACS1234K1Z"
+    valid = base + gstin_checksum_char(base)
+    assert normalize_gstin(valid.lower()) == valid
+    bad = base + ("A" if valid[-1] != "A" else "B")
+    with pytest.raises(ApiError):
+        normalize_gstin(bad)
+    with pytest.raises(ApiError):
+        normalize_gstin("33ABC")
+
+
+# ------------------------------------------------------------------ auth & security
+def test_login_logout_and_csrf(app):
+    c = Client(app)
+    assert c.get("/api/customers").status_code == 401
+    r = c.login("admin", "wrong-pass1")
+    assert r.status_code == 401
+    assert c.login("admin", "Admin@123").status_code == 200
+    # mutating request without CSRF token is rejected
+    r = c.req("post", "/api/customers", {"name": "X Y", "phone": "9876543210"}, csrf=False)
+    assert r.status_code == 403
+    # non-JSON body is rejected
+    r = c.c.post("/api/customers", data={"name": "x"}, headers={"X-CSRF-Token": c.tok})
+    assert r.status_code == 415
+    c.ok("post", "/api/auth/logout")
+    assert c.get("/api/customers").status_code == 401
+
+
+def test_login_lockout(app):
+    c = Client(app)
+    for _ in range(5):
+        assert c.login("admin", "bad-password1").status_code == 401
+    assert c.login("admin", "Admin@123").status_code == 429
+
+
+def test_employee_cannot_use_admin_apis(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app)
+    for method, url, data in [
+        ("get", "/api/admin/users", None), ("post", "/api/admin/users", {"username": "x"}),
+        ("put", "/api/admin/price-list", {"products": [{"product_id": ids["ply"], "price": 1}]}),
+        ("put", f"/api/admin/products/{ids['ply']}", {"name": "x"}), ("get", "/api/admin/settings", None),
+        ("put", "/api/admin/settings", {"company_name": "x"}), ("get", "/api/admin/audit", None),
+        ("get", "/api/admin/backup", None), ("get", "/api/admin/export/customers", None),
+        ("delete", f"/api/admin/products/{ids['ply']}", None),
+    ]:
+        r = emp.req(method, url, data)
+        assert r.status_code == 403, (url, r.status_code)
+    # price unchanged
+    assert product(admin, "Commercial Plywood")["price"] == 80
+
+
+def test_employee_cannot_delete_anything(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app)
+    cust = new_customer(emp)
+    est = emp.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [
+        {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}]})["estimate"]
+    assert emp.req("delete", f"/api/customers/{cust['id']}").status_code == 403
+    assert emp.req("delete", f"/api/estimates/{est['id']}").status_code == 403
+    inv = emp.ok("post", f"/api/estimates/{est['id']}/convert", {})["invoice"]
+    assert emp.req("post", f"/api/invoices/{inv['id']}/cancel", {"reason": "x"}).status_code == 403
+
+
+def test_deactivated_user_logged_out_immediately(admin, app):
+    emp = make_employee(admin, app)
+    assert emp.get("/api/customers").status_code == 200
+    uid = next(u["id"] for u in admin.ok("get", "/api/admin/users")["users"] if u["username"] == "emp1")
+    admin.ok("put", f"/api/admin/users/{uid}", {"full_name": "Emp emp1", "is_active": False})
+    assert emp.get("/api/customers").status_code == 401
+    assert Client(app).login("emp1", "Employee@123").status_code == 403
+
+
+# ------------------------------------------------------------------ pricing rules
+def test_fixed_price_enforced_for_employee(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app)
+    cust = new_customer(emp)
+    r = emp.ok("post", "/api/calc", {"customer_id": cust["id"], "items": [
+        {"product_id": ids["ply"], "variant_id": ids["ply18"], "qty": 10, "length": 8, "width": 4, "rate": 1}]})
+    line = r["items"][0]
+    assert line["rate"] == 88 and line["measure"] == 320 and line["gross"] == 28160
+    assert r["totals"]["cgst"] == 2534.4 and r["totals"]["grand_total"] == 33229
+
+
+def test_range_price_enforced(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app)
+    cust = new_customer(emp)
+    base = {"customer_id": cust["id"]}
+    r = emp.req("post", "/api/calc", {**base, "items": [{"product_id": ids["transport"], "qty": 1, "rate": 5000}]})
+    assert r.status_code == 400 and r.get_json()["code"] == "rate_out_of_range"
+    r = emp.ok("post", "/api/calc", {**base, "items": [{"product_id": ids["transport"], "qty": 1, "rate": 900}]})
+    assert r["items"][0]["rate"] == 900
+    r = emp.ok("post", "/api/calc", {**base, "items": [{"product_id": ids["transport"], "qty": 1}]})
+    assert r["items"][0]["rate"] == 600  # default price
+
+
+def test_price_not_set_blocks_employee_but_admin_can_enter_rate(admin, app):
+    set_prices(admin)
+    emp = make_employee(admin, app)
+    cust = new_customer(emp)
+    mdf = product(admin, "Plain MDF Board")
+    item = {"product_id": mdf["id"], "variant_id": mdf["variants"][0]["id"], "qty": 1, "length": 8, "width": 4}
+    r = emp.req("post", "/api/calc", {"customer_id": cust["id"], "items": [item]})
+    assert r.status_code == 400 and r.get_json()["code"] == "price_not_set"
+    r = admin.ok("post", "/api/calc", {"customer_id": cust["id"], "items": [{**item, "rate": 30}]})
+    assert r["items"][0]["gross"] == 960
+
+
+def test_variant_required_and_dimensions_validated(admin):
+    ids = set_prices(admin)
+    cust = new_customer(admin)
+    r = admin.req("post", "/api/calc", {"customer_id": cust["id"], "items": [{"product_id": ids["ply"], "qty": 1,
+                                                                              "length": 8, "width": 4}]})
+    assert r.status_code == 400 and "type/thickness" in r.get_json()["error"]
+    r = admin.req("post", "/api/calc", {"customer_id": cust["id"], "items": [
+        {"product_id": ids["ply"], "variant_id": ids["ply18"], "qty": 1, "length": 8}]})
+    assert r.status_code == 400 and r.get_json()["field"] == "items.1.width"
+    r = admin.req("post", "/api/calc", {"customer_id": cust["id"], "items": [
+        {"product_id": ids["ply"], "variant_id": ids["ply18"], "qty": -2, "length": 8, "width": 4}]})
+    assert r.status_code == 400
+
+
+def test_timber_cft(admin):
+    ids = set_prices(admin)
+    cust = new_customer(admin)
+    r = admin.ok("post", "/api/calc", {"customer_id": cust["id"], "items": [
+        {"product_id": ids["teak"], "qty": 3, "length": 10, "width": 6, "thickness": 4}]})
+    assert r["items"][0]["measure"] == 5.0 and r["items"][0]["gross"] == 24000
+
+
+def test_discount_permission(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app, perm_discount=True, max_discount_pct=5)
+    emp2 = make_employee(admin, app, username="emp2")
+    cust = new_customer(emp)
+    item = [{"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 2, "length": 7, "width": 3}]
+    assert emp.req("post", "/api/calc", {"customer_id": cust["id"], "items": item, "discount_type": "percent",
+                                         "discount_value": 6}).status_code == 403
+    assert emp.req("post", "/api/calc", {"customer_id": cust["id"], "items": item, "discount_type": "percent",
+                                         "discount_value": 5}).status_code == 200
+    assert emp2.req("post", "/api/calc", {"customer_id": cust["id"], "items": item, "discount_type": "amount",
+                                          "discount_value": 10}).status_code == 403
+
+
+def test_inter_state_customer_gets_igst(admin):
+    ids = set_prices(admin)
+    cust = new_customer(admin, state="Kerala")
+    r = admin.ok("post", "/api/calc", {"customer_id": cust["id"], "items": [
+        {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}]})
+    assert r["supply_type"] == "inter" and r["totals"]["igst"] == 793.8 and r["totals"]["cgst"] == 0
+
+
+# ------------------------------------------------------------------ customers
+def test_customer_duplicates_and_ids(admin):
+    c1 = new_customer(admin)
+    assert c1["code"] == "STM-C-00001"
+    r = admin.req("post", "/api/customers", {"name": "Other", "phone": "+91 98765 43210"})
+    assert r.status_code == 409 and r.get_json()["code"] == "duplicate_customer"
+    c2 = new_customer(admin, phone="9876500000")
+    assert c2["code"] == "STM-C-00002"
+    assert admin.req("post", "/api/customers", {"name": "No Phone"}).status_code == 400
+    assert admin.req("post", "/api/customers", {"name": "Bad", "phone": "12345"}).status_code == 400
+
+
+def test_gstin_sets_state(admin):
+    base = "32AAACS1234K1Z"
+    g = base + gstin_checksum_char(base)
+    c = new_customer(admin, gstin=g, state="Tamil Nadu")
+    assert c["state"] == "Kerala" and c["state_code"] == "32"
+
+
+def test_customer_visibility_scope(admin, app):
+    emp_all = make_employee(admin, app, username="seeall")
+    emp_own = make_employee(admin, app, username="ownonly", perm_view_all_customers=False)
+    c1 = new_customer(emp_all, phone="9000000001")
+    c2 = new_customer(emp_own, phone="9000000002")
+    listed = {c["id"] for c in emp_own.ok("get", "/api/customers")["items"]}
+    assert c2["id"] in listed and c1["id"] not in listed
+    assert emp_own.get(f"/api/customers/{c1['id']}").status_code == 404
+    # exact phone lookup still lets staff find the customer instead of duplicating
+    assert emp_own.ok("get", "/api/customers/lookup?phone=9000000001")["customer"]["id"] == c1["id"]
+    assert len(emp_all.ok("get", "/api/customers")["items"]) == 2
+
+
+def test_soft_delete_and_restore_customer(admin):
+    c = new_customer(admin)
+    admin.ok("delete", f"/api/customers/{c['id']}")
+    assert all(x["id"] != c["id"] for x in admin.ok("get", "/api/customers")["items"])
+    assert any(x["id"] == c["id"] for x in admin.ok("get", "/api/admin/trash")["customers"])
+    admin.ok("post", f"/api/customers/{c['id']}/restore")
+    assert any(x["id"] == c["id"] for x in admin.ok("get", "/api/customers")["items"])
+
+
+# ------------------------------------------------------------------ full workflow
+def test_estimate_invoice_payment_flow(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app)
+    cust = new_customer(emp)
+    items = [{"product_id": ids["ply"], "variant_id": ids["ply18"], "qty": 10, "length": 8, "width": 4,
+              "specs": {"Brand": "Centuryply"}, "notes": "cut to size"},
+             {"product_id": ids["transport"], "qty": 1, "rate": 800}]
+    est = emp.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": items, "client_token": "tok-1"})
+    est = est["estimate"]
+    assert est["number"].startswith("EST/") and est["number"].endswith("/0001")
+    assert est["grand_total"] == 34173  # (28160 + 800) * 1.18 = 34172.8 -> 34173
+    assert est["round_off"] == 0.2
+    # double tap returns the same estimate
+    again = emp.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": items, "client_token": "tok-1"})
+    assert again["estimate"]["id"] == est["id"] and again.get("duplicate")
+    # advance on estimate
+    est = emp.ok("post", f"/api/estimates/{est['id']}/payments", {"amount": 5000, "method": "Cash"})["estimate"]
+    assert est["advance_paid"] == 5000 and est["balance"] == 29173
+    # overpayment blocked
+    assert emp.req("post", f"/api/estimates/{est['id']}/payments", {"amount": 40000, "method": "Cash"}).status_code == 400
+    # edit keeps working while open
+    items[0]["qty"] = 11
+    est = emp.ok("put", f"/api/estimates/{est['id']}", {"customer_id": cust["id"], "items": items})["estimate"]
+    assert est["grand_total"] == 37496  # (30976 + 800) * 1.18 = 37495.68
+    # convert with an extra payment
+    inv = emp.ok("post", f"/api/estimates/{est['id']}/convert", {"payment_method": "UPI", "payment_amount": 10000,
+                                                                 "payment_reference": "UPI123"})["invoice"]
+    assert inv["number"].startswith("INV/") and inv["grand_total"] == 37496
+    assert inv["amount_paid"] == 15000 and inv["balance"] == 22496 and inv["status"] == "partial"
+    assert len(inv["items"]) == 2 and inv["items"][0]["specs"]["Brand"] == "Centuryply"
+    # converted estimate is locked and cannot be converted twice
+    assert emp.req("put", f"/api/estimates/{est['id']}", {"customer_id": cust["id"], "items": items}).status_code == 409
+    dup = emp.ok("post", f"/api/estimates/{est['id']}/convert", {})
+    assert dup["invoice"]["id"] == inv["id"] and dup.get("duplicate")
+    # pay the rest
+    assert emp.req("post", f"/api/invoices/{inv['id']}/payments", {"amount": 30000, "method": "Cash"}).status_code == 400
+    inv = emp.ok("post", f"/api/invoices/{inv['id']}/payments", {"amount": 22496, "method": "Cheque",
+                                                                 "reference": "CHQ 445"})["invoice"]
+    assert inv["status"] == "paid" and inv["balance"] == 0
+    assert emp.req("post", f"/api/invoices/{inv['id']}/payments", {"amount": 1, "method": "Cash"}).status_code == 409
+    # admin voids a receipt -> back to partial; cancelling requires voiding all
+    pid = inv["payments"][-1]["id"]
+    admin.ok("post", f"/api/payments/{pid}/void", {"reason": "cheque bounced"})
+    inv = admin.ok("get", f"/api/invoices/{inv['id']}")["invoice"]
+    assert inv["status"] == "partial" and inv["balance"] == 22496
+    assert admin.req("post", f"/api/invoices/{inv['id']}/cancel", {"reason": "x"}).status_code == 409
+    # customer history
+    c = emp.ok("get", f"/api/customers/{cust['id']}")["customer"]
+    assert c["summary"]["billed"] == 37496 and c["summary"]["balance"] == 22496
+    assert len(c["products"]) == 2 and len(c["payments"]) == 3
+    # PDFs
+    for kind, did in (("estimate", est["id"]), ("invoice", inv["id"]), ("receipt", pid)):
+        r = emp.get(f"/api/pdf/{kind}/{did}")
+        assert r.status_code == 200 and r.data[:4] == b"%PDF", kind
+    # audit trail recorded the billing actions
+    actions = {a["action"] for a in admin.ok("get", "/api/admin/audit?size=200")["items"]}
+    assert {"estimate_create", "invoice_create", "payment_create", "payment_void", "price_change"} <= actions
+
+
+def test_cancel_estimate_rules(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app)
+    other = make_employee(admin, app, username="emp2")
+    cust = new_customer(emp)
+    est = emp.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [
+        {"product_id": ids["transport"], "qty": 1}]})["estimate"]
+    assert other.req("post", f"/api/estimates/{est['id']}/cancel", {}).status_code == 403
+    est = emp.ok("post", f"/api/estimates/{est['id']}/cancel", {"reason": "customer changed mind"})["estimate"]
+    assert est["status"] == "cancelled"
+    assert emp.req("post", f"/api/estimates/{est['id']}/convert", {}).status_code == 409
+
+
+def test_expired_estimate_needs_refresh_for_employee(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app)
+    cust = new_customer(emp)
+    est = emp.ok("post", "/api/estimates", {"customer_id": cust["id"], "estimate_date": "2026-01-01",
+                                            "valid_until": "2026-01-10",
+                                            "items": [{"product_id": ids["transport"], "qty": 1}]})["estimate"]
+    r = emp.req("post", f"/api/estimates/{est['id']}/convert", {})
+    assert r.status_code == 409 and r.get_json()["code"] == "expired"
+
+
+def test_admin_product_crud_and_audit(admin):
+    cats = admin.ok("get", "/api/catalog?all=1")["categories"]
+    cid = cats[0]["id"]
+    p = admin.ok("post", "/api/admin/products", {"category_id": cid, "name": "Test Wood", "unit": "pcs",
+                                                 "pricing_basis": "cft", "price_mode": "range", "price": 100,
+                                                 "min_price": 90, "max_price": 120, "gst_rate": 18, "hsn": "4407",
+                                                 "variants": [{"name": "Grade A", "price": 110}],
+                                                 "options": {"Finish": ["Raw", "Polished"]}})["product"]
+    assert p["variants"][0]["name"] == "Grade A" and p["options"]["Finish"] == ["Raw", "Polished"]
+    r = admin.req("put", f"/api/admin/products/{p['id']}", {**p, "category_id": cid, "min_price": 130})
+    assert r.status_code == 400  # min > max
+    r = admin.req("put", f"/api/admin/products/{p['id']}", {"category_id": cid, "name": "Test Wood", "gst_rate": 7})
+    assert r.status_code == 400
+    admin.ok("put", f"/api/admin/products/{p['id']}", {"category_id": cid, "name": "Test Wood", "unit": "pcs",
+                                                       "pricing_basis": "cft", "price_mode": "fixed", "price": 150,
+                                                       "gst_rate": 18, "variants": [{"id": p["variants"][0]["id"],
+                                                                                     "name": "Grade A", "price": 160}]})
+    log = admin.ok("get", "/api/admin/audit?action=price_change")["items"]
+    assert log and "price" in log[0]["details"]
+    assert admin.ok("delete", f"/api/admin/products/{p['id']}")["deleted"] is True
+
+
+def test_settings_validation(admin):
+    s = admin.ok("get", "/api/admin/settings")["settings"]
+    assert s["company_name"] == "SHANKAR TIMBER MART" and s["phones"] == "98422 12578, 98422 12576"
+    assert admin.req("put", "/api/admin/settings", {**s, "gstin": "33BADGSTIN"}).status_code == 400
+    base = "32AAACS1234K1Z"
+    kerala = base + gstin_checksum_char(base)
+    assert admin.req("put", "/api/admin/settings", {**s, "gstin": kerala}).status_code == 400  # state mismatch
+    base = "33AAACS1234K1Z"
+    tn = base + gstin_checksum_char(base)
+    s2 = admin.ok("put", "/api/admin/settings", {**s, "gstin": tn, "invoice_prefix": "stm"})["settings"]
+    assert s2["gstin"] == tn and s2["invoice_prefix"] == "STM"
+
+
+def test_cannot_remove_last_admin(admin):
+    me = next(u for u in admin.ok("get", "/api/admin/users")["users"] if u["username"] == "admin")
+    r = admin.req("put", f"/api/admin/users/{me['id']}", {"full_name": "A", "role": "employee"})
+    assert r.status_code == 409
+
+
+def test_reports_dashboard_exports(admin, app):
+    ids = set_prices(admin)
+    cust = new_customer(admin)
+    est = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [
+        {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 2, "length": 7, "width": 3}]})["estimate"]
+    admin.ok("post", f"/api/estimates/{est['id']}/convert", {"payment_amount": 1000, "payment_method": "Cash"})
+    d = admin.ok("get", "/api/dashboard")
+    assert d["estimates"]["total_all"] == 1 and d["estimates"]["conversion_rate"] == 100
+    assert d["sales"]["sales"] == est["grand_total"] and d["collected"] == 1000
+    assert d["top_products"][0]["name"] == "Flush Door"
+    for name in ("sales", "gst", "hsn", "outstanding", "products", "employees", "payments", "estimates"):
+        r = admin.ok("get", f"/api/reports/{name}")
+        assert "rows" in r, name
+        csv = admin.get(f"/api/reports/{name}?format=csv")
+        assert csv.status_code == 200 and csv.mimetype == "text/csv"
+    gst = admin.ok("get", "/api/reports/gst")
+    assert gst["totals"]["cgst"] == gst["totals"]["sgst"] == round(8820 * 0.09, 2)
+    for name in ("customers", "products", "estimates", "invoices", "invoice_items", "payments", "audit"):
+        assert admin.get(f"/api/admin/export/{name}").status_code == 200
+    b = admin.get("/api/admin/backup")
+    assert b.status_code == 200 and b.data[:15] == b"SQLite format 3"
+
+
+def test_employee_dashboard_is_own_scope(admin, app):
+    ids = set_prices(admin)
+    emp = make_employee(admin, app)
+    cust = new_customer(admin)
+    admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [{"product_id": ids["transport"], "qty": 1}]})
+    d = emp.ok("get", "/api/dashboard")
+    assert d["estimates"]["total_all"] == 0 and d["scope_employee"] is not None
+
+
+def test_assistant_parse(admin):
+    r = admin.ok("post", "/api/assistant/parse", {
+        "text": "customer Suresh phone 98422 12578 ten sheets eighteen mm waterproof plywood eight by four "
+                "and transport 800 rupees, discount 5 percent"})
+    assert r["customer"] == {"phone": "9842212578", "name": "Suresh"}
+    ply, tr = r["items"]
+    assert ply["name"] == "Waterproof Plywood" and ply["variant_name"] == "18 mm" and ply["qty"] == 10
+    assert (ply["length"], ply["width"]) == (8, 4)
+    assert tr["name"] == "Transportation" and tr["rate"] == 800
+    assert r["discount"] == {"type": "percent", "value": 5.0}
+    r = admin.ok("post", "/api/assistant/parse", {"text": "burma teak 10 feet 6 by 4 inch 3 pieces"})
+    t = r["items"][0]
+    assert (t["name"], t["qty"], t["length"], t["width"], t["thickness"]) == ("Burma Teak", 3, 10, 6, 4)
+
+
+def _set_model(admin, name, model):
+    p = product(admin, name)
+    body = {**p, "model_no": model, "variants": p["variants"]}
+    return admin.req("put", f"/api/admin/products/{p['id']}", body)
+
+
+def test_product_model_number_unique(admin):
+    assert _set_model(admin, "Flush Door", "fd-101").status_code == 200
+    assert product(admin, "Flush Door")["model_no"] == "FD-101"
+    # "FD 101" sounds the same as "FD-101" -> rejected for another product
+    r = _set_model(admin, "Burma Teak", "FD 101")
+    assert r.status_code == 409 and r.get_json()["field"] == "model_no"
+    assert _set_model(admin, "Burma Teak", "BT@1").status_code == 400
+    assert _set_model(admin, "Burma Teak", "").status_code == 200
+    assert product(admin, "Burma Teak")["model_no"] is None
+
+
+def test_assistant_model_number(admin):
+    assert _set_model(admin, "Flush Door", "FD-101").status_code == 200
+    assert _set_model(admin, "Burma Teak", "T7").status_code == 200
+    r = admin.ok("post", "/api/assistant/parse", {"text": "five nos model number f d one zero one 7 by 3"})
+    it = r["items"][0]
+    assert (it["name"], it["model_no"], it["matched_by"], it["qty"]) == ("Flush Door", "FD-101", "model", 5)
+    assert (it["length"], it["width"]) == (7, 3)
+    # without the word "model", a letters+digits code is still recognised
+    r = admin.ok("post", "/api/assistant/parse", {"text": "3 nos fd101, 10 sheets 18 mm commercial plywood"})
+    assert [i["name"] for i in r["items"]] == ["Flush Door", "Commercial Plywood"]
+    assert r["items"][0]["qty"] == 3 and r["items"][1]["qty"] == 10
+    r = admin.ok("post", "/api/assistant/parse", {"text": "model t 7 10 feet 6 by 4 inch 2 pieces"})
+    t = r["items"][0]
+    assert (t["name"], t["qty"], t["length"], t["width"], t["thickness"]) == ("Burma Teak", 2, 10, 6, 4)
+    r = admin.ok("post", "/api/assistant/parse", {"text": "model number zz 999"})
+    assert not r["items"] and "ZZ 999" in r["unmatched"][0]
+
+
+def test_assistant_customer_id_and_same_names(admin, app):
+    a = new_customer(admin, phone="9000000001", name="Ravi")
+    r = admin.ok("post", "/api/customers", {"name": "ravi", "phone": "9000000002"})
+    b = r["customer"]
+    assert b["code"] != a["code"] and r["same_name_count"] == 1  # same name -> its own new ID
+    r = admin.ok("post", "/api/assistant/parse", {"text": "customer ID two, 5 nos flush door"})
+    assert r["customer_match"]["id"] == b["id"] and r["items"][0]["name"] == "Flush Door"
+    r = admin.ok("post", "/api/assistant/parse", {"text": "customer code s t m c 0 0 0 0 1 10 sheets plywood"})
+    # "plywood" alone fits many products -> offered as a pick-list, each with the spoken quantity
+    assert r["customer_match"]["id"] == a["id"] and not r["items"]
+    assert len(r["product_matches"]) > 1 and all(p["qty"] == 10 for p in r["product_matches"])
+    r = admin.ok("post", "/api/assistant/parse", {"text": "customer id 77"})
+    assert r["customer_match"] is None and r["customer_id_not_found"] == "STM-C-00077"
+    # name only -> both Ravis offered so the employee picks the right one
+    r = admin.ok("post", "/api/assistant/parse", {"text": "customer ravi 5 nos flush door"})
+    assert {x["id"] for x in r["customer_matches"]} == {a["id"], b["id"]}
+    # phone given -> exact customer
+    r = admin.ok("post", "/api/assistant/parse", {"text": "customer ravi phone 9000000002"})
+    assert r["customer_match"]["id"] == b["id"] and not r["customer_matches"]
+    # employees who only see their own customers are not shown others
+    emp = make_employee(admin, app, username="own", perm_view_all_customers=False)
+    r = emp.ok("post", "/api/assistant/parse", {"text": "customer id 1"})
+    assert r["customer_match"] is None
+
+
+def test_assistant_lists_customers_and_products_from_any_words(admin):
+    j1 = new_customer(admin, phone="9000000011", name="James")
+    j2 = new_customer(admin, phone="9000000012", name="James Kumar")
+    new_customer(admin, phone="9000000013", name="Ravi")
+    say = lambda t: admin.ok("post", "/api/assistant/parse", {"text": t})  # noqa: E731
+    # just the name, no "customer" keyword -> every James is listed, nothing reported as "not understood"
+    r = say("james")
+    assert [x["id"] for x in r["customer_matches"]] == [j1["id"], j2["id"]] and not r["unmatched"]
+    # speech-recognition spelling differences still find the customer
+    assert {x["id"] for x in say("jems")["customer_matches"]} == {j1["id"], j2["id"]}
+    # name + products in one sentence
+    r = say("James 10 sheets 18 mm waterproof plywood 8 by 4")
+    assert r["customer_matches"][0]["id"] == j1["id"]
+    assert r["items"][0]["name"] == "Waterproof Plywood" and r["items"][0]["qty"] == 10
+    # a vague product word lists every fitting product (with the spoken quantity) instead of guessing one
+    r = say("5 doors")
+    names = [p["name"] for p in r["product_matches"]]
+    assert not r["items"] and {"Flush Door", "Veneer Door"} <= set(names)
+    assert all(p["qty"] == 5 for p in r["product_matches"])
+    assert say("door")["product_matches"]  # a bare unit word used to be dropped
+    # unknown phone with a known name -> list shows the existing ones, new customer suggested
+    r = say("customer ravi phone 9888888888")
+    assert r["customer_prefer_new"] and r["customer_matches"][0]["name"] == "Ravi"
+    r = say("hello")
+    assert not r["customer_matches"] and not r["items"] and r["unmatched"] == ["hello"]
+
+
+def test_numbering_resets_by_financial_year(admin):
+    ids = set_prices(admin)
+    cust = new_customer(admin)
+    item = [{"product_id": ids["transport"], "qty": 1}]
+    a = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": item, "estimate_date": "2026-03-31",
+                                            "valid_until": "2026-04-30"})["estimate"]
+    b = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": item, "estimate_date": "2026-04-01"})
+    assert a["number"] == "EST/25-26/0001" and b["estimate"]["number"] == "EST/26-27/0001"
+
+
+def test_spa_and_security_headers(app):
+    c = app.test_client()
+    r = c.get("/")
+    assert r.status_code == 200 and b"Shankar Timber Mart" in r.data
+    assert "default-src 'self'" in r.headers["Content-Security-Policy"]
+    assert c.get("/api/health").get_json()["ok"] is True
+    assert c.get("/api/nope").status_code in (401, 404)

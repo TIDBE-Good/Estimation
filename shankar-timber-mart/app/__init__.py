@@ -1,0 +1,188 @@
+"""Shankar Timber Mart — Estimation, Sales, Billing & Business Management."""
+import logging
+import os
+import secrets
+import shutil
+import sqlite3
+from datetime import timedelta
+
+from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.exceptions import HTTPException
+
+from .db import close_db, connect, init_schema
+from .util import ApiError, now, now_str
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+DEFAULT_ADMIN_PASSWORD = "Admin@123"
+log = logging.getLogger("stm")
+
+
+def _load_dotenv(path):
+    """Tiny .env reader (KEY=VALUE lines) so no extra dependency is needed."""
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def _secret_key(instance_dir):
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    path = os.path.join(instance_dir, "secret_key")
+    if os.path.exists(path):
+        with open(path) as f:
+            return f.read().strip()
+    key = secrets.token_hex(32)
+    with open(path, "w") as f:
+        f.write(key)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return key
+
+
+def migrate(conn):
+    """Bring an existing database up to the current schema (safe to run on every start)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(products)")}
+    if "model_no" not in cols:
+        conn.execute("ALTER TABLE products ADD COLUMN model_no TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_products_model_no ON products(model_no COLLATE NOCASE) "
+                 "WHERE model_no IS NOT NULL AND model_no <> ''")
+
+
+def bootstrap_database(path, admin_password=None):
+    """Create tables, seed the catalogue and the first admin account if missing."""
+    from .auth import hash_password
+    from .seed import seed_catalogue
+    conn = connect(path)
+    try:
+        init_schema(conn)
+        migrate(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0] == 0:
+            seed_catalogue(conn)
+        if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+            pw = admin_password or os.environ.get("ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD
+            conn.execute("INSERT INTO users(username, full_name, role, password_hash, created_at) VALUES (?,?,?,?,?)",
+                         ("admin", "Administrator", "admin", hash_password(pw), now_str()))
+            conn.execute("INSERT INTO audit_log(username, action, entity, summary, created_at) VALUES (?,?,?,?,?)",
+                         ("system", "user_create", "user", "Initial admin account created", now_str()))
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+
+
+def auto_backup(db_path, backup_dir, keep=14):
+    """One automatic backup per day (on first start of the day); keeps the last `keep`."""
+    if not os.path.exists(db_path):
+        return None
+    os.makedirs(backup_dir, exist_ok=True)
+    target = os.path.join(backup_dir, f"auto_{now().strftime('%Y%m%d')}.db")
+    if not os.path.exists(target):
+        src = sqlite3.connect(db_path)
+        dst = sqlite3.connect(target)
+        with dst:
+            src.backup(dst)
+        dst.close()
+        src.close()
+    files = sorted(f for f in os.listdir(backup_dir) if f.startswith("auto_") and f.endswith(".db"))
+    for old in files[:-keep]:
+        os.remove(os.path.join(backup_dir, old))
+    return target
+
+
+def create_app(test_config=None):
+    _load_dotenv(os.path.join(BASE_DIR, ".env"))
+    instance_dir = os.environ.get("INSTANCE_DIR") or os.path.join(BASE_DIR, "instance")
+    os.makedirs(instance_dir, exist_ok=True)
+
+    app = Flask(__name__, static_folder="static", static_url_path="/static")
+    app.config.update(
+        DATABASE=os.environ.get("DATABASE_PATH") or os.path.join(instance_dir, "shankar_timber.db"),
+        UPLOAD_DIR=os.path.join(instance_dir, "uploads"),
+        BACKUP_DIR=os.environ.get("BACKUP_DIR") or os.path.join(instance_dir, "backups"),
+        SECRET_KEY=_secret_key(instance_dir),
+        SESSION_COOKIE_NAME="stm_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "0") == "1",
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+        SESSION_IDLE_MINUTES=int(os.environ.get("SESSION_IDLE_MINUTES", "480")),
+        MAX_CONTENT_LENGTH=4 * 1024 * 1024,
+        DEMO_MODE=os.environ.get("DEMO_MODE", "0") == "1",
+        TRUST_PROXY=os.environ.get("TRUST_PROXY", "0") == "1",
+        JSON_SORT_KEYS=False,
+    )
+    if test_config:
+        app.config.update(test_config)
+    app.json.sort_keys = False
+    app.json.ensure_ascii = False
+
+    bootstrap_database(app.config["DATABASE"])
+    if not app.config.get("TESTING"):
+        try:
+            auto_backup(app.config["DATABASE"], app.config["BACKUP_DIR"])
+        except Exception as exc:  # never block start-up on a backup problem
+            log.warning("Automatic backup failed: %s", exc)
+
+    from . import admin, api_core, auth, customers, documents, reports
+    app.register_blueprint(auth.bp)
+    app.register_blueprint(api_core.bp)
+    app.register_blueprint(customers.bp)
+    app.register_blueprint(documents.bp)
+    app.register_blueprint(reports.bp)
+    app.register_blueprint(admin.bp)
+    app.before_request(auth.guard_api)
+    app.teardown_appcontext(close_db)
+
+    @app.errorhandler(ApiError)
+    def _api_error(err):
+        body = {"error": err.message}
+        if err.field:
+            body["field"] = err.field
+        if err.code:
+            body["code"] = err.code
+        return jsonify(body), err.status
+
+    @app.errorhandler(HTTPException)
+    def _http_error(err):
+        if request.path.startswith("/api/"):
+            msg = {404: "Not found", 405: "Not allowed", 413: "File is too large"}.get(err.code, err.description)
+            return jsonify(error=msg), err.code
+        return err
+
+    @app.errorhandler(Exception)
+    def _unhandled(err):
+        log.exception("Unhandled error on %s", request.path)
+        return jsonify(error="Something went wrong. Please try again; if it repeats, tell the admin."), 500
+
+    @app.after_request
+    def _headers(resp):
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("Permissions-Policy", "microphone=(self), camera=()")
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+            "connect-src 'self'; frame-src 'self' blob:; object-src 'self'; base-uri 'self'; form-action 'self'")
+        if request.path.startswith("/api/"):
+            resp.headers.setdefault("Cache-Control", "no-store")
+        return resp
+
+    @app.get("/")
+    def index():
+        return send_from_directory(app.static_folder, "index.html", max_age=0)
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return send_from_directory(app.static_folder, "manifest.webmanifest",
+                                   mimetype="application/manifest+json")
+
+    return app

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="Shankar Timber Mart logo">
+  <defs>
+    <radialGradient id="wood" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#E8C9A0"/>
+      <stop offset="0.7" stop-color="#D9AE7C"/>
+      <stop offset="1" stop-color="#B98451"/>
+    </radialGradient>
+  </defs>
+  <circle cx="120" cy="120" r="116" fill="#6B4528"/>
+  <circle cx="120" cy="120" r="108" fill="url(#wood)"/>
+  <g fill="none" stroke="#A9744A" stroke-width="2.2" opacity=".75">
+    <circle cx="120" cy="122" r="96"/>
+    <circle cx="119" cy="123" r="82"/>
+    <circle cx="121" cy="122" r="68"/>
+    <circle cx="120" cy="124" r="54"/>
+    <circle cx="119" cy="123" r="40"/>
+    <circle cx="120" cy="124" r="26"/>
+    <circle cx="120" cy="124" r="12"/>
+  </g>
+  <g fill="#3A2A1E">
+    <path d="M120 38 L134 70 L128 70 L142 98 L135 98 L150 128 L90 128 L105 98 L98 98 L112 70 L106 70 Z"/>
+    <path d="M84 70 L95 95 L90 95 L101 116 L95 116 L105 136 L63 136 L73 116 L67 116 L78 95 L73 95 Z"/>
+    <path d="M157 70 L167 95 L162 95 L173 116 L167 116 L177 136 L137 136 L147 116 L141 116 L152 95 L147 95 Z"/>
+    <path d="M52 94 L60 112 L56 112 L64 128 L59 128 L66 142 L38 142 L45 128 L40 128 L48 112 L44 112 Z"/>
+    <path d="M188 94 L196 112 L192 112 L200 128 L195 128 L202 142 L174 142 L181 128 L176 128 L184 112 L180 112 Z"/>
+  </g>
+  <rect x="6" y="136" width="228" height="44" rx="3" fill="#2E2925"/>
+  <text x="120" y="161" text-anchor="middle" font-family="Georgia, 'DejaVu Serif', serif" font-size="15.5" font-weight="700" fill="#F5EBDD" textLength="206" lengthAdjust="spacingAndGlyphs">SHANKAR TIMBER MART</text>
+  <text x="120" y="174" text-anchor="middle" font-family="Arial, 'DejaVu Sans', sans-serif" font-size="7.5" fill="#D9C3A3" textLength="150" lengthAdjust="spacing">FINEST QUALITY PRODUCTS</text>
+</svg>
