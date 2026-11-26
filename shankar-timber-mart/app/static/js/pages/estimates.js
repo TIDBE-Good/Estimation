@@ -45,11 +45,15 @@ async function renderList(ctx) {
 }
 
 async function renderView(ctx) {
-  const { root, params } = ctx;
+  const { root, params, query } = ctx;
   const e = (await api.get(`/api/estimates/${params.id}`)).estimate;
   ctx.setTitle(`Estimate ${e.number}`);
   root.innerHTML = `
     ${e.is_deleted ? `<div class="banner warn">${icon("trash")}<span>This estimate is deleted (recycle bin).</span></div>` : ""}
+    ${query.new && !e.is_deleted ? `<div class="card send-panel">
+      <div class="send-head">${icon("check")}<div><b>Estimate ${esc(e.number)} saved for ${esc(e.bill_name)}</b> · ${inr(e.grand_total)} incl. GST
+        <div class="small muted">Send it to the customer <span class="ta" lang="ta">வாடிக்கையாளருக்கு அனுப்புங்கள்</span>${e.customer_email ? ` · ${esc(e.customer_email)}` : ""}</div></div></div>
+      <div class="send-btns">${pdfButtonsHTML()}</div></div>` : ""}
     ${e.status === "converted" ? `<div class="info-box" style="margin-bottom:14px">${icon("ok")} Billed as <a href="#/invoices/${e.invoice_id}"><b>${esc(e.invoice_number)}</b></a></div>` : ""}
     ${e.status === "open" && e.expired ? `<div class="banner warn">${icon("clock")}<span>This estimate expired on ${fdate(e.valid_until)}. ${isAdmin() ? "" : "Press Edit and Save to refresh prices before billing."}</span></div>` : ""}
     <div class="btn-row" style="margin-bottom:14px">

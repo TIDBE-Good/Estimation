@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { icon } from "../icons.js";
-import { busy, field, formData, showError, store, toast } from "../ui.js";
+import { busy, digitAttrs, field, formData, showError, store, toast } from "../ui.js";
 
 export async function render(ctx) {
   const { root } = ctx;
@@ -13,9 +13,9 @@ export async function render(ctx) {
       ${field({ name: "address_line1", label: "Address line 1", value: s.address_line1 })}
       ${field({ name: "address_line2", label: "Address line 2", value: s.address_line2 })}
       ${field({ name: "city", label: "City", value: s.city })}
-      ${field({ name: "pincode", label: "Pincode", value: s.pincode, inputmode: "numeric" })}
+      ${field({ name: "pincode", label: "Pincode", value: s.pincode, attrs: digitAttrs("6") })}
       ${field({ name: "state", label: "State (decides CGST+SGST vs IGST)", type: "select", value: s.state, options: states })}
-      ${field({ name: "phones", label: "Phone numbers", value: s.phones })}
+      ${field({ name: "phones", label: "Phone numbers", value: s.phones, placeholder: "98422 12578, 98422 12576", hint: "Numbers only. Separate two numbers with a comma.", attrs: digitAttrs("phones") })}
       ${field({ name: "email", label: "Email", value: s.email, type: "email" })}
       ${field({ name: "website", label: "Website", value: s.website })}
       ${field({ name: "gstin", label: "Company GSTIN", value: s.gstin, hint: "Printed on every bill. Must match the state." })}

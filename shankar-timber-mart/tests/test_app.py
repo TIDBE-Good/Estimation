@@ -301,6 +301,21 @@ def test_inter_state_customer_gets_igst(admin):
     assert r["supply_type"] == "inter" and r["totals"]["igst"] == 793.8 and r["totals"]["cgst"] == 0
 
 
+def test_price_preview_before_the_customer_is_saved(admin):
+    """The New Estimate portal prices the chosen product before the new customer is saved."""
+    ids = set_prices(admin)
+    item = {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}
+    r = admin.ok("post", "/api/calc", {"items": [item], "place_state": "Tamil Nadu"})
+    assert r["supply_type"] == "intra" and r["totals"]["cgst"] == r["totals"]["sgst"] > 0
+    r = admin.ok("post", "/api/calc", {"items": [item], "place_state": "Kerala"})
+    assert r["supply_type"] == "inter" and r["totals"]["igst"] == 793.8
+    r = admin.ok("post", "/api/calc", {"items": [item]})  # no state given: the shop's own state
+    assert r["supply_type"] == "intra"
+    # saving an estimate still needs a real customer
+    r = admin.req("post", "/api/estimates", {"items": [item]})
+    assert r.status_code == 400 and r.get_json()["field"] == "customer_id"
+
+
 # ------------------------------------------------------------------ customers
 def test_customer_duplicates_and_ids(admin):
     c1 = new_customer(admin)
@@ -318,6 +333,55 @@ def test_gstin_sets_state(admin):
     g = base + gstin_checksum_char(base)
     c = new_customer(admin, gstin=g, state="Tamil Nadu")
     assert c["state"] == "Kerala" and c["state_code"] == "32"
+
+
+def test_customer_requirement_saved_edited_and_exported(admin):
+    req = {"req_product_type": "Plywood & MDF", "req_product": "Commercial Plywood", "req_size": "8 x 4 ft",
+           "req_colour": "Teak"}
+    c = new_customer(admin, **req)
+    for k, v in req.items():
+        assert c[k] == v
+    got = admin.get(f"/api/customers/{c['id']}").get_json()["customer"]
+    assert got["req_product"] == "Commercial Plywood"
+    upd = admin.ok("put", f"/api/customers/{c['id']}", {**got, "req_colour": "White", "req_size": ""})["customer"]
+    assert upd["req_colour"] == "White" and upd["req_size"] == ""
+    # optional: a customer without a requirement is still fine
+    assert new_customer(admin, phone="9876500001")["req_product_type"] == ""
+    r = admin.req("post", "/api/customers", {"name": "Long", "phone": "9876500002", "req_size": "x" * 61})
+    assert r.status_code == 400 and r.get_json()["field"] == "req_size"
+    csv = admin.get("/api/admin/export/customers").get_data(as_text=True)
+    assert "req_product" in csv.splitlines()[0] and "Commercial Plywood" in csv
+
+
+def test_phone_numbers_accept_only_numbers(admin, app):
+    # letters are refused everywhere a phone number is saved
+    r = admin.req("post", "/api/customers", {"name": "Letters", "phone": "98765abc10"})
+    assert r.status_code == 400 and r.get_json()["field"] == "phone"
+    r = admin.req("post", "/api/customers", {"name": "Letters", "phone": "9876543210", "whatsapp": "nine876543210"})
+    assert r.status_code == 400 and r.get_json()["field"] == "whatsapp"
+    # separators people type or paste are fine
+    assert new_customer(admin, phone="+91 98765-43210")["phone"] == "9876543210"
+    r = admin.req("post", "/api/admin/users", {"username": "emp9", "full_name": "Emp Nine", "password": "Strong@Pass123",
+                                                "role": "employee", "phone": "phone 98765"})
+    assert r.status_code == 400 and r.get_json()["field"] == "phone"
+    r = admin.req("put", "/api/admin/settings", {"phones": "98422 12578, call me"})
+    assert r.status_code == 400 and r.get_json()["field"] == "phones"
+    s = admin.ok("put", "/api/admin/settings", {"phones": "98422 12578 ,98422 12576,"})["settings"]
+    assert s["phones"] == "98422 12578, 98422 12576"
+
+
+def test_migration_adds_requirement_columns(tmp_path):
+    import sqlite3
+    from app import migrate
+    conn = sqlite3.connect(tmp_path / "old.db")
+    conn.execute("CREATE TABLE products (id INTEGER PRIMARY KEY, model_no TEXT)")
+    conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.execute("INSERT INTO customers(name) VALUES ('Old customer')")
+    migrate(conn)
+    migrate(conn)  # safe to run twice
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(customers)")}
+    assert {"req_product_type", "req_product", "req_size", "req_colour"} <= cols
+    assert conn.execute("SELECT name FROM customers").fetchone()[0] == "Old customer"
 
 
 def test_customer_visibility_scope(admin, app):

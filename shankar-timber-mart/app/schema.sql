@@ -99,6 +99,10 @@ CREATE TABLE IF NOT EXISTS customers (
     pincode          TEXT,
     gstin            TEXT,
     notes            TEXT,
+    req_product_type TEXT,                                -- what the customer is looking for (optional)
+    req_product      TEXT,
+    req_size         TEXT,
+    req_colour       TEXT,
     created_by       INTEGER REFERENCES users(id),
     created_at       TEXT NOT NULL,
     updated_by       INTEGER REFERENCES users(id),

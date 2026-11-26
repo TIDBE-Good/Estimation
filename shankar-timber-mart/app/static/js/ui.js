@@ -91,6 +91,48 @@ export function field({ name, label, labelTa = "", type = "text", value = "", re
   return `<div class="field ${full ? "full" : ""}" data-field="${esc(name)}"><label for="${id}" class="${required ? "req" : ""}">${esc(label)}${labelTa ? `<small class="ta" lang="ta">${esc(labelTa)}</small>` : ""}</label>${control}${hint ? `<div class="hint">${hint}</div>` : ""}<div class="field-error" hidden></div></div>`;
 }
 
+// ---------------------------------------------------------------- New Estimate section tabs (New Estimate | Customers)
+/** The tab bar at the top of the New Estimate section. active: "newEstimate" | "customers". */
+export function sectionTabsHTML(active) {
+  const tab = (key, href, ic, en, ta) => `<a class="section-tab" href="${href}" ${key === active ? 'aria-current="page"' : ""}>
+    ${icon(ic)}<span>${en}<small class="ta" lang="ta">${ta}</small></span></a>`;
+  return `<nav class="section-tabs" aria-label="New Estimate section">
+    ${tab("newEstimate", "#/estimates/new", "plus", "New Estimate", "புதிய மதிப்பீடு")}
+    ${tab("customers", "#/customers", "users", "Customers", "வாடிக்கையாளர்கள்")}
+  </nav>`;
+}
+
+// ---------------------------------------------------------------- number-only boxes
+/**
+ * Keeps only what a number box may hold. kind: "phone" (10-digit mobile, or 11 digits for a landline starting 0),
+ * "phones" (several numbers separated by commas), or a digit count such as "6" for a pincode.
+ */
+export function digitsOnly(value, kind = "phone") {
+  const v = String(value ?? "");
+  if (kind === "phones") return v.replace(/[^\d, ]/g, "").replace(/ {2,}/g, " ").replace(/,{2,}/g, ",");
+  let d = v.replace(/\D/g, "");
+  if (kind === "phone") {
+    if (d.length === 12 && d.startsWith("91")) d = d.slice(2); // pasted +91 98765 43210
+    return d.slice(0, d.startsWith("0") ? 11 : 10);
+  }
+  const max = Number(kind);
+  return max > 0 ? d.slice(0, max) : d;
+}
+/** Attributes for a number-only box (used with <input> and field({ attrs })). */
+export const digitAttrs = (kind = "phone") => `data-digits="${kind}" inputmode="numeric" ${kind === "phones" ? "" : 'pattern="[0-9]*"'} autocomplete="off"`;
+
+// every <input data-digits> in the app drops letters and symbols as they are typed or pasted
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement) || !el.dataset.digits) return;
+  const clean = digitsOnly(el.value, el.dataset.digits);
+  if (clean === el.value) return;
+  const caret = el.selectionStart ?? el.value.length;
+  const kept = digitsOnly(el.value.slice(0, caret), el.dataset.digits === "phones" ? "phones" : "").length; // characters left before the caret
+  el.value = clean;
+  try { const pos = Math.min(kept, clean.length); el.setSelectionRange(pos, pos); } catch { /* some input types do not support it */ }
+});
+
 export function formData(root) {
   const out = {};
   root.querySelectorAll("input[name], select[name], textarea[name]").forEach((el) => {

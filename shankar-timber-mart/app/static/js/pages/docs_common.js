@@ -23,11 +23,28 @@ export function taxTableHTML(summary, supply) {
     ${summary.map((g) => `<tr><td>${esc(g.hsn)} @ ${num(g.gst_rate, 2)}%</td><td class="num">${inr(g.taxable)}</td>${intra ? `<td class="num">${inr(g.cgst)} <span class="tiny muted">${num(g.gst_rate / 2, 2)}%</span></td><td class="num">${inr(g.sgst)}</td>` : `<td class="num">${inr(g.igst)}</td>`}</tr>`).join("")}</tbody></table></div>`;
 }
 
+/** How a line's amount is worked out, step by step: size → measure → × rate → − discount → + GST = total. */
+export function calcText(it) {
+  const n = (v) => num(v, 3);
+  const unitWord = esc(it.unit || "");
+  let measure;
+  if (it.pricing_basis === "sqft") measure = `${n(it.length)}′ × ${n(it.width)}′ = ${n(it.length * it.width)} sq.ft each × ${n(it.qty)} ${unitWord} = <b>${n(it.measure)} sq.ft</b>`;
+  else if (it.pricing_basis === "cft") measure = `${n(it.length)}′ × ${n(it.width)}″ × ${n(it.thickness)}″ ÷ 144 = ${n((it.length * it.width * it.thickness) / 144)} cu.ft each × ${n(it.qty)} ${unitWord} = <b>${n(it.measure)} cu.ft</b>`;
+  else if (it.pricing_basis === "rft") measure = `${n(it.length)}′ each × ${n(it.qty)} ${unitWord} = <b>${n(it.measure)} r.ft</b>`;
+  else measure = `<b>${n(it.qty)} ${unitWord}</b>`;
+  const gst = Number(it.cgst || 0) + Number(it.sgst || 0) + Number(it.igst || 0);
+  const parts = [`${measure} × ${inr(it.rate)}${rateUnit(it)} = <b>${inr(it.gross)}</b>`];
+  if (Number(it.discount) > 0) parts.push(`− discount ${inr(it.discount)} = ${inr(it.taxable)}`);
+  if (it.total != null) parts.push(`+ GST ${num(it.gst_rate)}% ${inr(gst)} = <b>${inr(it.total)}</b>`);
+  return parts.join(" ");
+}
+
 export function itemsHTML(items) {
   return `<div class="doc-lines">${items.map((it) => `
     <div class="dl"><div><b>${it.line_no}. ${esc(it.name)}</b> ${it.kind === "service" ? '<span class="badge muted">service</span>' : ""}
       <div class="small muted">${esc(describeItem(it))}</div>
       <div class="small">${qtyText(it)} × ${inr(it.rate)}${rateUnit(it)}${it.discount ? ` · disc −${inr(it.discount)}` : ""} · GST ${num(it.gst_rate)}%${it.hsn ? ` · HSN ${esc(it.hsn)}` : ""}</div>
+      <div class="calc-line">${icon("rupee")}<span>${calcText(it)}</span></div>
       ${it.notes ? `<div class="small muted">Note: ${esc(it.notes)}</div>` : ""}</div>
       <div class="right"><b class="mono">${inr(it.total)}</b><div class="tiny muted">taxable ${inr(it.taxable)}</div></div></div>`).join("")}</div>`;
 }
@@ -47,7 +64,8 @@ export function pdfButtonsHTML() {
   return `<button class="btn" data-doc="pdf">${icon("download")} PDF</button>
     <button class="btn" data-doc="print">${icon("printer")} Print</button>
     <button class="btn" data-doc="share">${icon("share")} Share PDF</button>
-    <a class="btn" data-doc="wa" target="_blank" rel="noopener">${icon("chat")} WhatsApp</a>`;
+    <a class="btn" data-doc="wa" target="_blank" rel="noopener">${icon("chat")} WhatsApp</a>
+    <a class="btn" data-doc="mail">${icon("mail")} Email</a>`;
 }
 
 export function bindPdfButtons(root, kind, d) {
@@ -57,11 +75,22 @@ export function bindPdfButtons(root, kind, d) {
   const msg = kind === "invoice"
     ? `Dear ${d.bill_name}, thank you for your purchase. Invoice ${d.number} dated ${fdate(d.invoice_date)}: total ${inr(d.grand_total)}, paid ${inr(d.amount_paid)}, balance ${inr(d.balance)}. — ${company}, ${store.meta.settings.phones}`
     : `Dear ${d.bill_name}, please find our quotation ${d.number} dated ${fdate(d.estimate_date)} for ${inr(d.grand_total)} (incl. GST), valid till ${fdate(d.valid_until)}. — ${company}, ${store.meta.settings.phones}`;
-  root.querySelector('[data-doc="pdf"]')?.addEventListener("click", () => window.open(url + "?download=1", "_blank"));
-  root.querySelector('[data-doc="print"]')?.addEventListener("click", () => printPdf(url));
-  root.querySelector('[data-doc="share"]')?.addEventListener("click", () => sharePdf(url, fname, msg));
-  const wa = root.querySelector('[data-doc="wa"]');
-  if (wa) wa.href = whatsappLink(d.customer_whatsapp || d.bill_phone, msg);
+  // the buttons can appear more than once on a page (toolbar + "send it to the customer" panel)
+  const each = (sel, fn) => root.querySelectorAll(sel).forEach(fn);
+  each('[data-doc="pdf"]', (b) => b.addEventListener("click", () => window.open(url + "?download=1", "_blank")));
+  each('[data-doc="print"]', (b) => b.addEventListener("click", () => printPdf(url)));
+  each('[data-doc="share"]', (b) => b.addEventListener("click", () => sharePdf(url, fname, msg)));
+  each('[data-doc="wa"]', (a) => { a.href = whatsappLink(d.customer_whatsapp || d.bill_phone, msg); });
+  // Email: a ready-written mail to the customer; the PDF is downloaded at the same time so it can be attached
+  const subject = `${kind === "invoice" ? "Invoice" : "Quotation"} ${d.number} – ${company}`;
+  const body = `${msg}\n\nThe ${kind === "invoice" ? "invoice" : "quotation"} PDF (${fname}) is attached.`;
+  each('[data-doc="mail"]', (a) => {
+    a.href = `mailto:${encodeURIComponent(d.customer_email || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    a.addEventListener("click", () => {
+      window.open(url + "?download=1", "_blank");
+      toast(d.customer_email ? `PDF downloaded — attach ${fname} to the email` : `PDF downloaded — type the customer's email and attach ${fname}`, "ok");
+    });
+  });
 }
 
 function methodChips(name, value, includeCredit = false) {

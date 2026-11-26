@@ -224,6 +224,8 @@ def normalize_phone(value, field="phone", required=True):
         if required:
             raise ApiError("Phone number is required", field=field)
         return ""
+    if not re.fullmatch(r"\+?[\d\s\-().]+", str(value).strip()):
+        raise ApiError("Phone number can contain only numbers", field=field)
     digits = re.sub(r"\D", "", str(value))
     if len(digits) == 12 and digits.startswith("91"):
         digits = digits[2:]

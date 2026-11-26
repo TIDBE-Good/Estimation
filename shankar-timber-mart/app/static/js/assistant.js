@@ -128,28 +128,25 @@ export function openAssistant(prefill = "") {
     const cm = r.customer_match, cms = r.customer_matches || [], pms = r.product_matches || [];
     const hasAnything = custRows.length || cm || cms.length || r.items.length || pms.length || r.discount || r.notes;
     const custLine = (x) => `<b>${esc(x.name)}</b> <span class="badge info">${esc(x.code)}</span><div class="small muted">${icon("phone")} ${esc(x.phone)}${x.city ? " · " + esc(x.city) : ""}</div>`;
-    const canNew = !!(c.name || c.phone);
 
     // ---- customer
     let custHTML = "";
     if (cm) custHTML = `<div class="parsed-item"><input type="checkbox" checked data-use="customer" aria-label="Use this customer"><div class="grow">
           <b>${icon("user")} Customer found</b><div style="margin-top:6px">${custLine(cm)}</div></div></div>`;
     else if (cms.length) {
-      const pre = r.customer_prefer_new && canNew ? "new" : cms.length === 1 ? String(cms[0].id) : "";
+      const pre = cms.length === 1 && !r.customer_prefer_new ? String(cms[0].id) : "";
       const heard = c.name || (r.search_words || []).join(" ");
       custHTML = `<div class="parsed-item"><input type="checkbox" checked data-use="customer" aria-label="Use customer"><div class="grow">
           <b>${icon("users")} Customers matching “${esc(heard)}” (${cms.length})</b>
           <div class="small muted">${cms.length > 1 ? "Tap the right customer." : "Is this the customer?"}</div>
           <div class="stack" style="margin-top:8px;gap:6px" role="radiogroup" aria-label="Choose customer">
             ${cms.map((x) => `<label class="check" style="align-items:flex-start"><input type="radio" name="cpick" value="${x.id}" ${pre === String(x.id) ? "checked" : ""}><span>${custLine(x)}</span></label>`).join("")}
-            ${canNew ? `<label class="check" style="align-items:flex-start"><input type="radio" name="cpick" value="new" ${pre === "new" ? "checked" : ""}><span><b>${icon("userPlus")} New customer “${esc(c.name || c.phone)}”</b><div class="small muted">A different person — gets a new customer ID</div></span></label>` : ""}
           </div>
           ${custRows.length ? `<dl class="kv small" style="margin:8px 0 0">${custRows.map(([k, l]) => `<dt>${l}</dt><dd>${esc(c[k])}</dd>`).join("")}</dl>` : ""}
           </div></div>`;
-    } else if (custRows.length) custHTML = `<div class="parsed-item"><input type="checkbox" checked data-use="customer" aria-label="Use customer details"><div class="grow">
-          <b>${icon("userPlus")} New customer</b><div class="small muted">No existing customer matches — a new customer ID will be created.</div>
-          <dl class="kv small" style="margin:6px 0 0">${custRows.map(([k, l]) => `<dt>${l}</dt><dd>${esc(c[k])}</dd>`).join("")}</dl>
-          ${c.gstin_warning ? `<div class="field-error">${esc(c.gstin_warning)}</div>` : ""}</div></div>`;
+    } else if (custRows.length) custHTML = `<div class="warn-box">${icon("alert")}<div><b>Not a customer yet</b>
+          <div class="small">${custRows.map(([k, l]) => `${l}: ${esc(c[k])}`).join(" · ")}</div>
+          <div class="small" style="margin-top:6px">Close this, tap <b>Add new customer</b> on the estimate to add them, then speak the items again.</div></div></div>`;
 
     // ---- products
     const blocked = (it) => !it.price_set && !isAdmin();
@@ -200,7 +197,7 @@ export function openAssistant(prefill = "") {
     if (!result) return;
     const pick = (sel) => !!el.querySelector(sel)?.checked;
     let useCust = pick('[data-use="customer"]');
-    let customer_id = null, new_customer = false;
+    let customer_id = null;
     if (useCust && result.customer_match) customer_id = result.customer_match.id;
     else if (useCust && result.customer_matches?.length) {
       const v = el.querySelector('[name="cpick"]:checked')?.value;
@@ -208,12 +205,11 @@ export function openAssistant(prefill = "") {
         const c = result.customer || {};
         if (c.name || c.phone) { toast("Tap which customer this is, or untick the customer", "err"); return; }
         useCust = false; // only a search list and nobody picked: go on without a customer
-      } else if (v === "new") new_customer = true;
-      else customer_id = Number(v);
+      } else customer_id = Number(v);
     }
     const ticked = (use, list) => (list || []).filter((_, i) => el.querySelector(`[data-use="${use}"][data-i="${i}"]`)?.checked);
     const chosen = {
-      customer: useCust ? result.customer : null, customer_id, new_customer,
+      customer: useCust && customer_id ? result.customer : null, customer_id,
       items: [...ticked("item", result.items), ...ticked("pm", result.product_matches).map((it) => ({ ...it, qty: it.qty || 1 }))],
       discount: pick('[data-use="discount"]') ? result.discount : null,
       notes: pick('[data-use="notes"]') ? result.notes : "",
@@ -229,18 +225,18 @@ export function openAssistant(prefill = "") {
 }
 
 const BASIS_LABEL = { unit: "", sqft: "/sq.ft", cft: "/cu.ft", rft: "/r.ft" };
-function priceOf(p, x) {
+export function priceOf(p, x) {
   const u = BASIS_LABEL[p.pricing_basis] || "";
   if (p.price_mode === "range") return x.min_price != null && x.max_price != null ? `${inr(x.min_price)} – ${inr(x.max_price)}${u}` : "price not set";
   return x.price != null ? inr(x.price) + u : "price not set";
 }
-function priceSummary(p) {
+export function priceSummary(p) {
   if (!p) return "";
   if (!p.variants?.length) return priceOf(p, p);
   const ps = p.variants.filter((v) => v.price_set).map((v) => (p.price_mode === "range" ? v.effective.min_price : v.effective.price)).filter((x) => x != null);
   return ps.length ? `from ${inr(Math.min(...ps))}${BASIS_LABEL[p.pricing_basis] || ""}` : "price not set";
 }
-function productDetailsHTML(p) {
+export function productDetailsHTML(p) {
   if (!p) return "";
   const cat = (store.catalog?.categories || []).find((c) => c.id === p.category_id);
   const opts = Object.entries(p.options || {}).filter(([k]) => k !== "sizes");

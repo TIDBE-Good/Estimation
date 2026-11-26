@@ -1,0 +1,9 @@
+{
+  "name": "shankar-timber-mart-launcher",
+  "private": true,
+  "description": "Convenience launcher: the app itself is Python/Flask in ./shankar-timber-mart",
+  "scripts": {
+    "start": "cd shankar-timber-mart && .venv\\Scripts\\python manage.py run",
+    "demo": "cd shankar-timber-mart && .venv\\Scripts\\python manage.py demo"
+  }
+}

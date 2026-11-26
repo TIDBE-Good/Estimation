@@ -1,8 +1,9 @@
 import { api, qs } from "../api.js";
 import { icon } from "../icons.js";
-import { L } from "../i18n.js";
+import { L, t } from "../i18n.js";
 import { openVoiceCustomer } from "../voicecustomer.js";
-import { badge, busy, can, clearErrors, confirmDialog, debounce, describeItem, emptyHTML, errorHTML, esc, fdate, fdatetime, field, formData, initials, inr, inr0, isAdmin, loadingHTML, modal, num, pager, showError, store, toast, whatsappLink } from "../ui.js";
+import { bindRequirementPicker, requirementHTML } from "../reqpicker.js";
+import { badge, busy, can, clearErrors, confirmDialog, debounce, describeItem, digitAttrs, emptyHTML, errorHTML, esc, fdate, fdatetime, field, formData, initials, inr, inr0, isAdmin, loadingHTML, modal, num, pager, setFieldError, showError, store, toast, whatsappLink } from "../ui.js";
 
 export async function render(ctx) {
   if (ctx.mode === "form") return renderForm(ctx);
@@ -42,27 +43,91 @@ async function renderList(ctx) {
   load();
 }
 
-// ---------------------------------------------------------------- form
-export function customerFormHTML(c = {}) {
+// ---------------------------------------------------------------- form (3 pages: name & mobile → address → requirement)
+const PAGES = [
+  { title: "Name & mobile", ta: "பெயர் & கைபேசி" },
+  { title: "Address", ta: "முகவரி" },
+  { title: "Requirement", ta: "தேவை" },
+];
+const ESTIMATE_PAGE = { title: "Estimate", ta: "மதிப்பீடு" }; // 4th page, only in the New Estimate portal
+const MORE = ["whatsapp", "email", "delivery_address", "state", "gstin", "notes"];
+const pageOfField = (name) => (["name", "phone"].includes(name) ? 0 : name.startsWith("req_") ? 2 : 1);
+
+/** estimate: adds a 4th page (the product estimate) for the New Estimate portal. */
+export function customerFormHTML(c = {}, { edit = false, cancel = false, estimate = false } = {}) {
   const states = store.meta.states.map((s) => [s.name, `${s.name} (${s.code})`]);
-  return `<div class="form-grid">
-    ${field({ name: "name", label: "Customer / company name", labelTa: "பெயர்", value: c.name, required: true, attrs: 'autocomplete="off"' })}
-    ${field({ name: "phone", label: "Mobile number", labelTa: "கைபேசி", value: c.phone, required: true, type: "tel", inputmode: "numeric", placeholder: "10 digits", attrs: 'autocomplete="off"' })}
-    <div class="field" data-field="whatsapp"><label>WhatsApp number <small class="ta" lang="ta">வாட்ஸ்அப்</small></label>
-      <input class="input" name="whatsapp" type="tel" inputmode="numeric" value="${esc(c.whatsapp)}" placeholder="Optional">
-      <label class="check small"><input type="checkbox" data-same ${c.whatsapp && c.whatsapp === c.phone ? "checked" : ""}> Same as mobile</label><div class="field-error" hidden></div></div>
-    ${field({ name: "email", label: "Email", value: c.email, type: "email", placeholder: "Optional" })}
-    ${field({ name: "address", label: "Billing address", labelTa: "முகவரி", value: c.address, type: "textarea", full: true })}
-    ${field({ name: "delivery_address", label: "Delivery / site address", labelTa: "டெலிவரி முகவரி", value: c.delivery_address, type: "textarea", full: true, placeholder: "Leave empty if same as billing" })}
-    ${field({ name: "city", label: "City / Town", labelTa: "ஊர்", value: c.city })}
-    ${field({ name: "pincode", label: "Pincode", value: c.pincode, inputmode: "numeric" })}
-    ${field({ name: "state", label: "State", labelTa: "மாநிலம்", type: "select", value: c.state || "Tamil Nadu", options: states, hint: "Tamil Nadu → CGST + SGST. Other states → IGST." })}
-    ${field({ name: "gstin", label: "GSTIN (if business)", value: c.gstin, placeholder: "15 characters, optional", attrs: 'style="text-transform:uppercase"' })}
-    ${field({ name: "notes", label: "Notes", value: c.notes, type: "textarea", full: true })}
+  const moreFilled = MORE.some((k) => c[k] && !(k === "state" && c[k] === "Tamil Nadu"));
+  const pages = estimate ? [...PAGES, ESTIMATE_PAGE] : PAGES;
+  return `<div class="cust-steps ${estimate ? "four" : ""}" data-steps data-edit="${edit ? 1 : 0}">
+    <ol class="stepper" aria-label="Steps">${pages.map((p, k) => `
+      <li><button type="button" class="step" data-goto="${k}" ${k === 0 ? 'aria-current="step"' : ""}>
+        <span class="step-num">${k + 1}</span><span class="step-t">${esc(p.title)}<small class="ta" lang="ta">${esc(p.ta)}</small></span></button></li>`).join("")}
+    </ol>
+
+    <section data-page="0">
+      <div class="form-grid">
+        ${field({ name: "name", label: "Customer / company name", labelTa: "பெயர்", value: c.name, required: true, attrs: 'autocomplete="off"' })}
+        ${field({ name: "phone", label: "Mobile number", labelTa: "கைபேசி", value: c.phone, required: true, type: "tel", placeholder: "10 digits", attrs: digitAttrs("phone") })}
+      </div>
+    </section>
+
+    <section data-page="1" hidden>
+      <div class="form-grid">
+        ${field({ name: "address", label: "Billing address", labelTa: "முகவரி", value: c.address, type: "textarea", full: true })}
+        ${field({ name: "city", label: "City / Town", labelTa: "ஊர்", value: c.city })}
+        ${field({ name: "pincode", label: "Pincode", labelTa: "பின்கோடு", value: c.pincode, placeholder: "6 digits", attrs: digitAttrs("6") })}
+      </div>
+      <details class="more-details" data-more ${moreFilled ? "open" : ""}>
+        <summary>${icon("plus")} More details <small class="muted">(optional) WhatsApp, email, delivery address, state, GSTIN, notes</small></summary>
+        <div class="form-grid" style="margin-top:12px">
+          <div class="field" data-field="whatsapp"><label>WhatsApp number <small class="ta" lang="ta">வாட்ஸ்அப்</small></label>
+            <input class="input" name="whatsapp" type="tel" ${digitAttrs("phone")} value="${esc(c.whatsapp)}" placeholder="Optional">
+            <label class="check small"><input type="checkbox" data-same ${c.whatsapp && c.whatsapp === c.phone ? "checked" : ""}> Same as mobile</label><div class="field-error" hidden></div></div>
+          ${field({ name: "email", label: "Email", value: c.email, type: "email", placeholder: "Optional" })}
+          ${field({ name: "delivery_address", label: "Delivery / site address", labelTa: "டெலிவரி முகவரி", value: c.delivery_address, type: "textarea", full: true, placeholder: "Leave empty if same as billing" })}
+          ${field({ name: "state", label: "State", labelTa: "மாநிலம்", type: "select", value: c.state || "Tamil Nadu", options: states, hint: "Tamil Nadu → CGST + SGST. Other states → IGST." })}
+          ${field({ name: "gstin", label: "GSTIN (if business)", value: c.gstin, placeholder: "15 characters, optional", attrs: 'style="text-transform:uppercase"' })}
+          ${field({ name: "notes", label: "Notes", value: c.notes, type: "textarea", full: true })}
+        </div>
+      </details>
+    </section>
+
+    <section data-page="2" hidden>
+      <p class="muted" style="margin:0 0 4px">What is the customer looking for? <small class="ta" lang="ta">வாடிக்கையாளருக்கு என்ன வேண்டும்?</small> <small>(optional)</small></p>
+      ${requirementHTML(c)}
+    </section>
+${estimate ? `
+    <section data-page="3" hidden>
+      <div data-estimate-page></div>
+    </section>` : ""}
+
+    <div class="step-nav">
+      ${cancel ? `<button type="button" class="btn btn-lg" data-cancel>${icon("x")} Cancel</button>` : ""}
+      <button type="button" class="btn btn-lg" data-prev hidden>${icon("left")} Back</button>
+      <span class="grow"></span>
+      ${edit ? `<button type="button" class="btn btn-lg" data-save-any>${icon("check")} Save changes</button>` : ""}
+      <button type="button" class="btn btn-primary btn-lg" data-next>Next ${icon("right")}</button>
+      ${estimate ? `<button type="button" class="btn btn-lg" data-save-only hidden>${icon("userPlus")} Save customer only</button>` : ""}
+      <button type="button" class="btn btn-primary btn-lg" data-save hidden>${icon("check")} ${edit ? "Save changes" : estimate ? "Save customer &amp; estimate" : "Save customer"}</button>
+    </div>
   </div>`;
 }
 
-export function bindCustomerForm(el) {
+const normPhone = (v) => {
+  let d = String(v || "").replace(/\D/g, "");
+  if (d.length === 12 && d.startsWith("91")) d = d.slice(2);
+  if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  return /^[6-9]\d{9}$/.test(d) ? d : "";
+};
+
+/**
+ * Wires the 3-page customer form.
+ * onSave() saves (called on the last page, or any page when editing); onCancel() leaves;
+ * onUseExisting(customer) is offered when the mobile number already belongs to someone.
+ * Portal extras: onSaveOnly() for "Save customer only", onPage(n) after a page is shown,
+ * skipLookup(phone) → true when that number is the existing customer already being used.
+ */
+export function bindCustomerForm(el, { onSave, onCancel, onUseExisting, onSaveOnly, onPage, skipLookup } = {}) {
   const ph = el.querySelector("[name=phone]"), wa = el.querySelector("[name=whatsapp]"), same = el.querySelector("[data-same]");
   same.addEventListener("change", () => { if (same.checked) wa.value = ph.value; });
   ph.addEventListener("input", () => { if (same.checked) wa.value = ph.value; });
@@ -72,6 +137,99 @@ export function bindCustomerForm(el) {
     const s = store.meta.states.find((x) => x.code === code);
     if (gst.value.trim().length >= 2 && s) st.value = s.name;
   });
+  bindRequirementPicker(el);
+
+  const steps = el.querySelector("[data-steps]");
+  const edit = steps.dataset.edit === "1";
+  const last = steps.querySelectorAll("[data-page]").length - 1;
+  let page = 0, checking = false;
+
+  function show(n, { scroll = true } = {}) {
+    page = n;
+    steps.querySelectorAll("[data-page]").forEach((s) => { s.hidden = Number(s.dataset.page) !== n; });
+    steps.querySelectorAll("[data-goto]").forEach((b) => {
+      const k = Number(b.dataset.goto);
+      if (k === n) b.setAttribute("aria-current", "step"); else b.removeAttribute("aria-current");
+      b.classList.toggle("done", k < n);
+    });
+    steps.querySelector("[data-prev]").hidden = n === 0;
+    const cancel = steps.querySelector("[data-cancel]"); if (cancel) cancel.hidden = n !== 0;
+    steps.querySelector("[data-next]").hidden = n === last;
+    steps.querySelector("[data-save]").hidden = n !== last;
+    const saveOnly = steps.querySelector("[data-save-only]"); if (saveOnly) saveOnly.hidden = n !== last;
+    const scroller = el.closest(".modal-body");
+    if (scroller) scroller.scrollTop = 0; else if (scroll) steps.scrollIntoView({ block: "start", behavior: "smooth" });
+    const first = steps.querySelector(`[data-page="${n}"] .input`);
+    if (scroll && first && n < last && window.innerWidth > 640) setTimeout(() => first.focus({ preventScroll: true }), 50);
+    if (onPage) onPage(n);
+  }
+
+  /** Checks page 1 before leaving it (and warns early about a mobile number that is already used). */
+  async function pageOneOk() {
+    clearErrors(el);
+    const name = el.querySelector("[name=name]").value.trim();
+    if (name.length < 2) { setFieldError(el, "name", name ? "The name is too short" : "Please enter the customer name"); return false; }
+    const phone = normPhone(ph.value);
+    if (!phone) { setFieldError(el, "phone", "Enter a 10-digit mobile number"); return false; }
+    if (!edit && !(skipLookup && skipLookup(phone))) {
+      try {
+        const { customer } = await api.get("/api/customers/lookup" + qs({ phone }));
+        if (customer) {
+          setFieldError(el, "phone", `This mobile number already belongs to ${customer.name} (${customer.code})`);
+          if (onUseExisting) {
+            const ok = await confirmDialog({ title: "Customer already exists", message: `<b>${esc(customer.name)}</b> (${esc(customer.code)}) already has this mobile number. Use this customer?`, ok: "Use this customer" });
+            if (ok) onUseExisting(customer);
+          }
+          return false;
+        }
+      } catch { /* the server checks again when saving */ }
+    }
+    return true;
+  }
+  async function pageTwoOk() {
+    clearErrors(el);
+    const pin = el.querySelector("[name=pincode]").value.trim();
+    if (pin && !/^\d{6}$/.test(pin)) { setFieldError(el, "pincode", "Pincode must be 6 digits"); return false; }
+    return true;
+  }
+  async function next() {
+    if (checking) return;
+    checking = true;
+    try {
+      if (page === 0 && !(await pageOneOk())) return;
+      if (page === 1 && !(await pageTwoOk())) return;
+      show(Math.min(last, page + 1));
+    } finally { checking = false; }
+  }
+  async function goTo(n) {
+    if (n <= page) return show(n);
+    while (page < n) { const before = page; await next(); if (page === before) return; } // only forward through valid pages
+  }
+
+  steps.querySelector("[data-next]").addEventListener("click", next);
+  steps.querySelector("[data-prev]").addEventListener("click", () => show(Math.max(0, page - 1)));
+  steps.querySelector("[data-cancel]")?.addEventListener("click", () => onCancel && onCancel());
+  steps.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => goTo(Number(b.dataset.goto))));
+  const save = async (btn) => { if (page === 0 && !(await pageOneOk())) return; if (onSave) busy(btn, onSave); };
+  steps.querySelector("[data-save]").addEventListener("click", (e) => save(e.currentTarget));
+  steps.querySelector("[data-save-any]")?.addEventListener("click", (e) => save(e.currentTarget));
+  steps.querySelector("[data-save-only]")?.addEventListener("click", (e) => { if (onSaveOnly) busy(e.currentTarget, onSaveOnly); });
+  // Enter moves to the next page (or saves on the last one); never submits the half-filled form
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || !e.target.matches("input.input[name], select.input[name]")) return;
+    e.preventDefault();
+    if (page < last) next(); else steps.querySelector("[data-save]").click();
+  });
+  el.addEventListener("submit", (e) => e.preventDefault());
+
+  /** Shows the page holding a field (used when the server rejects a value). */
+  el._showField = (name) => {
+    const n = pageOfField(name);
+    show(n);
+    if (MORE.includes(name)) el.querySelector("[data-more]").open = true;
+  };
+  el._showPage = (n) => show(Math.max(0, Math.min(last, n)));
+  show(0, { scroll: false });
 }
 
 /** Saves the form; on duplicate phone offers the existing customer. Returns customer or null. */
@@ -85,6 +243,7 @@ export async function saveCustomer(el, id, { onUseExisting } = {}) {
       : `Customer saved · ${r.customer.code}`, "ok");
     return r.customer;
   } catch (e) {
+    if (e.field && el._showField) el._showField(e.field);
     showError(el, e);
     if (e.code === "duplicate_customer" && e.field === "phone" && onUseExisting) {
       try {
@@ -105,7 +264,7 @@ export function openCustomerModal({ initial = {}, onSaved, onClose }) {
     onClose: () => { if (!handedOff) onClose && onClose(); },
     title: `${icon("userPlus")} New Customer`, size: "wide",
     body: `<form novalidate>${customerFormHTML(initial)}</form>`,
-    foot: `<button class="btn" data-voice style="margin-right:auto">${icon("mic")} Fill by voice</button><button class="btn" data-close>${icon("x")} Cancel</button><button class="btn btn-primary btn-lg" data-save>${icon("check")} Save customer</button>`,
+    foot: `<button class="btn" data-voice style="margin-right:auto">${icon("mic")} Fill by voice</button><button class="btn" data-close>${icon("x")} Cancel</button>`,
   });
   const form = m.el.querySelector("form");
   m.el.querySelector("[data-voice]").addEventListener("click", () => {
@@ -113,12 +272,14 @@ export function openCustomerModal({ initial = {}, onSaved, onClose }) {
     handedOff = true; m.close();
     openVoiceCustomer({ initial: { ...initial, ...typed }, onSaved, onClose });
   });
-  bindCustomerForm(form);
-  form.addEventListener("submit", (e) => e.preventDefault());
-  m.el.querySelector("[data-save]").addEventListener("click", (e) => busy(e.currentTarget, async () => {
-    const c = await saveCustomer(form, null, { onUseExisting: (c) => { m.close(); onSaved(c); } });
-    if (c) { m.close(); onSaved(c); }
-  }));
+  const useExisting = (c) => { m.close(); onSaved(c); };
+  bindCustomerForm(form, {
+    onUseExisting: useExisting,
+    onSave: async () => {
+      const c = await saveCustomer(form, null, { onUseExisting: useExisting });
+      if (c) { m.close(); onSaved(c); }
+    },
+  });
   return m;
 }
 
@@ -130,24 +291,24 @@ async function renderForm(ctx) {
     if (!c.can_edit) { root.innerHTML = `<div class="error-box">${icon("lock")} You do not have permission to edit customers.</div>`; return; }
     ctx.setTitle(`Edit ${c.name}`);
   } else ctx.setTitle("New Customer");
-  root.innerHTML = `${params.id ? "" : `<div class="info-box" style="margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">${icon("mic")}<span style="flex:1">Prefer to speak? I will ask each detail one by one.</span><button class="btn btn-primary" type="button" data-voice>${icon("mic")} Fill by voice</button></div>`}<form class="card" novalidate>${customerFormHTML(c)}
-    <div class="btn-row end" style="margin-top:18px"><a class="btn" href="${params.id ? `#/customers/${params.id}` : "#/customers"}">${icon("x")} Cancel</a>
-    <button class="btn btn-primary btn-lg" type="submit">${icon("check")} ${params.id ? "Save changes" : "Save customer"}</button></div></form>`;
+  root.innerHTML = `${params.id ? "" : `<div class="info-box" style="margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">${icon("mic")}<span style="flex:1">Prefer to speak? I will ask each detail one by one.</span><button class="btn btn-primary" type="button" data-voice>${icon("mic")} Fill by voice</button></div>`}<form class="card" novalidate>${customerFormHTML(c, { edit: !!params.id, cancel: true })}</form>`;
   const form = root.querySelector("form");
-  bindCustomerForm(form);
   let dirty = false;
+  const leaveTo = (hash) => { dirty = false; location.hash = hash; };
   root.querySelector("[data-voice]")?.addEventListener("click", () => {
     const typed = Object.fromEntries(Object.entries(formData(form)).filter(([k, v]) => v && !(k === "state" && v === "Tamil Nadu")));
-    openVoiceCustomer({ initial: typed, onSaved: (saved) => { dirty = false; location.hash = `#/customers/${saved.id}`; } });
+    openVoiceCustomer({ initial: typed, onSaved: (saved) => leaveTo(`#/customers/${saved.id}`) });
   });
   form.addEventListener("input", () => (dirty = true));
+  form.addEventListener("click", (e) => { if (e.target.closest(".pick, [data-clear]")) dirty = true; });
   ctx.onLeave(async () => !dirty || !!(await confirmDialog({ title: "Leave without saving?", message: "Your changes will be lost.", ok: "Leave", danger: true })));
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    busy(form.querySelector("[type=submit]"), async () => {
-      const saved = await saveCustomer(form, params.id, { onUseExisting: (x) => { dirty = false; location.hash = `#/customers/${x.id}`; } });
-      if (saved) { dirty = false; location.hash = `#/customers/${saved.id}`; }
-    });
+  bindCustomerForm(form, {
+    onCancel: () => { location.hash = params.id ? `#/customers/${params.id}` : "#/customers"; },
+    onUseExisting: (x) => leaveTo(`#/customers/${x.id}`),
+    onSave: async () => {
+      const saved = await saveCustomer(form, params.id, { onUseExisting: (x) => leaveTo(`#/customers/${x.id}`) });
+      if (saved) leaveTo(`#/customers/${saved.id}`);
+    },
   });
 }
 
@@ -176,6 +337,9 @@ async function renderView(ctx) {
             <dt>State</dt><dd>${esc(c.state)} (${esc(c.state_code)})</dd>
             ${c.gstin ? `<dt>GSTIN</dt><dd>${esc(c.gstin)}</dd>` : ""}
             ${c.notes ? `<dt>Notes</dt><dd>${esc(c.notes)}</dd>` : ""}
+            ${[["req_product_type", "Product type"], ["req_product", "Product"], ["req_size", "Size"], ["req_colour", "Colour"]].some(([k]) => c[k])
+              ? `<dt>${icon("package")} Requirement</dt><dd>${[["req_product_type", "Type"], ["req_product", "Product"], ["req_size", "Size"], ["req_colour", "Colour"]]
+                .filter(([k]) => c[k]).map(([k, l]) => `<span class="small muted">${l}:</span> ${esc(c[k])}`).join(" · ")}</dd>` : ""}
           </dl>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import { icon } from "../icons.js";
-import { badge, busy, esc, fdatetime, field, formData, initials, modal, showError, store, toast } from "../ui.js";
+import { badge, busy, digitAttrs, esc, fdatetime, field, formData, initials, modal, showError, store, toast } from "../ui.js";
 
 const PERMS = [["perm_view_all_customers", "See ALL customers (off = only their own)"], ["perm_edit_customers", "Edit customer details"],
   ["perm_create_invoice", "Make bills from estimates"], ["perm_record_payment", "Receive payments / advance"], ["perm_discount", "Give discounts"],
@@ -25,7 +25,7 @@ export async function render(ctx) {
       body: `<form class="stack" novalidate><div class="form-grid">
         ${field({ name: "full_name", label: "Full name", value: u.full_name, required: true })}
         ${field({ name: "username", label: "Login username", value: u.username, required: true, attrs: isNew ? 'autocapitalize="none" data-nohelper' : "readonly data-nohelper", hint: isNew ? "Small letters, no spaces" : "Cannot be changed" })}
-        ${field({ name: "phone", label: "Phone", value: u.phone, type: "tel", inputmode: "numeric" })}
+        ${field({ name: "phone", label: "Phone", value: u.phone, type: "tel", placeholder: "10 digits", attrs: digitAttrs("phone") })}
         ${field({ name: "role", label: "Role", type: "select", value: u.role, options: [["employee", "Staff (employee)"], ["admin", "Admin (full access)"]], attrs: self ? "disabled" : "" })}
         ${isNew ? field({ name: "password", label: "Password", type: "password", required: true, hint: "8+ characters with letters and numbers", attrs: 'autocomplete="new-password"' }) : ""}
       </div>

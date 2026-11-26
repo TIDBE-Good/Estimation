@@ -13,7 +13,11 @@ from .util import (ApiError, clean_text, normalize_email, normalize_gstin, norma
 bp = Blueprint("customers", __name__, url_prefix="/api/customers")
 
 FIELDS = ["name", "phone", "whatsapp", "email", "address", "delivery_address", "city", "state", "state_code",
-          "pincode", "gstin", "notes"]
+          "pincode", "gstin", "notes", "req_product_type", "req_product", "req_size", "req_colour"]
+
+# What the customer is looking for (asked at the end of "New customer by voice"; all optional)
+REQUIREMENT_FIELDS = {"req_product_type": ("Product type", 80), "req_product": ("Product name", 120),
+                      "req_size": ("Size", 60), "req_colour": ("Colour", 60)}
 
 
 def scope_sql(alias="c"):
@@ -56,6 +60,8 @@ def validate_customer(data, existing=None):
     else:
         out["state"], out["state_code"] = resolve_state(data.get("state") or "Tamil Nadu", data.get("state_code"))
     out["notes"] = clean_text(data.get("notes"), "notes", max_len=500)
+    for key, (label, max_len) in REQUIREMENT_FIELDS.items():
+        out[key] = clean_text(data.get(key), key, max_len=max_len, label=label)
     return out
 
 

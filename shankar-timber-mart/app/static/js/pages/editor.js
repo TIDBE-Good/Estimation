@@ -5,14 +5,14 @@ import { L, t } from "../i18n.js";
 import { loadCatalog } from "../app.js";
 import { openAssistant, registerEditor, takePending } from "../assistant.js";
 import { busy, can, confirmDialog, debounce, describeItem, emptyHTML, esc, field, initials, inr, isAdmin, modal, num, rateUnit, setFieldError, clearErrors, showError, store, today, toast, uid, addDays } from "../ui.js";
-import { openCustomerModal } from "./customers.js";
-import { openVoiceCustomer } from "../voicecustomer.js";
 import { openConvertDialog, taxTableHTML, totalsHTML } from "./docs_common.js";
+import { openCustomerModal } from "./customers.js";
 
 const BASIS = { sqft: "sq.ft", cft: "cu.ft", rft: "r.ft" };
 
 export async function render(ctx) {
   const { root, params, query } = ctx;
+  if (!params.id && !query.customer) return (await import("../estimateportal.js")).renderEstimatePortal(ctx);
   const cat = await loadCatalog(true);
   const P = Object.fromEntries(cat.products.map((p) => [p.id, p]));
   const C = Object.fromEntries(cat.categories.map((c) => [c.id, c]));
@@ -114,16 +114,19 @@ export async function render(ctx) {
         <h3 style="margin-bottom:12px">${c ? "Choose a different customer" : L("selectCustomer")}</h3>
         <div class="searchbox">${icon("search")}<input class="input" type="search" data-cq placeholder="Type phone number or name…" aria-label="Search customer"></div>
         <div data-cres style="margin-top:12px"></div>
+        <div class="small muted" style="margin-top:10px">${icon("info")} Pick an existing customer, or add a new one.</div>
         <div class="btn-row" style="margin-top:14px">
-          <button class="btn btn-primary btn-lg" data-newc>${icon("userPlus")} ${L("newCustomer")}</button>
-          <button class="btn btn-lg" data-newc-voice>${icon("mic")} New customer by voice</button>
+          <button class="btn btn-primary btn-lg" data-newc>${icon("userPlus")} Add new customer</button>
           <button class="btn btn-lg" data-speak>${icon("mic")} Speak the order</button>
         </div>
       </div>`;
     box.querySelector("[data-change]")?.addEventListener("click", () => box.querySelector("[data-cq]").focus());
-    box.querySelector("[data-newc]").addEventListener("click", () => openCustomerModal({ initial: guessFromQuery(box.querySelector("[data-cq]").value), onSaved: (cu) => { setCustomer(cu); touch(); refresh(); go(2); } }));
     box.querySelector("[data-speak]").addEventListener("click", () => openAssistant());
-    box.querySelector("[data-newc-voice]").addEventListener("click", () => openVoiceCustomer({ initial: guessFromQuery(box.querySelector("[data-cq]").value), onSaved: (cu) => { setCustomer(cu); touch(); refresh(); go(2); } }));
+    // the same 3-page customer form as Estimates › Customers; the estimate then carries on with the new customer
+    box.querySelector("[data-newc]").addEventListener("click", () => openCustomerModal({
+      initial: guessFromQuery(box.querySelector("[data-cq]").value),
+      onSaved: (cu) => { setCustomer(cu); touch(); refresh(); go(2); },
+    }));
     const q = box.querySelector("[data-cq]");
     const res = box.querySelector("[data-cres]");
     const search = debounce(async () => {
@@ -132,7 +135,7 @@ export async function render(ctx) {
       try {
         const d = await api.get("/api/customers" + qs({ q: v, size: 8 }));
         res.innerHTML = d.items.length ? `<div class="list">${d.items.map((x) => `<button class="row-card" data-pick="${x.id}" style="text-align:left;width:100%"><div class="avatar">${esc(initials(x.name))}</div><div class="grow"><div class="t1">${esc(x.name)}</div><div class="t2">${esc(x.code)} · ${esc(x.phone)}${x.city ? " · " + esc(x.city) : ""}</div></div>${icon("check")}</button>`).join("")}</div>`
-          : `<div class="muted">No customer found. Tap <b>New Customer</b> to add.</div>`;
+          : `<div class="muted">No customer found. Tap <b>Add new customer</b> to add them.</div>`;
         res.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", async () => {
           try { setCustomer((await api.get(`/api/customers/${b.dataset.pick}`)).customer); touch(); refresh(); go(2); } catch (e) { showError(root, e); }
         }));
@@ -141,10 +144,12 @@ export async function render(ctx) {
     q.addEventListener("input", search);
     if (!c && window.innerWidth > 640) setTimeout(() => q.focus(), 50);
   }
+
+  /** Typed search text → a head start for the new-customer form (digits = mobile, words = name). */
   function guessFromQuery(v) {
     v = (v || "").trim();
     const digits = v.replace(/\D/g, "");
-    return digits.length >= 6 ? { phone: digits } : v ? { name: v } : {};
+    return /^[\d\s+()-]+$/.test(v) && digits.length >= 6 ? { phone: digits.slice(-10) } : v ? { name: v } : {};
   }
 
   // ------------------------------------------------------------ step 2: items
@@ -460,8 +465,6 @@ export async function render(ctx) {
     if (r.customer_id) {
       try { const found = (await api.get(`/api/customers/${r.customer_id}`)).customer; setCustomer(found); toast(`Customer: ${found.name} (${found.code})`, "ok"); }
       catch (e) { showError(root, e); }
-    } else if (r.new_customer) {
-      await new Promise((res) => openCustomerModal({ initial: c, onSaved: (cu) => setCustomer(cu), onClose: res }));
     } else if (c.phone || c.name) {
       let found = null;
       if (c.phone) {
@@ -472,7 +475,8 @@ export async function render(ctx) {
       }
       if (found) { setCustomer(found); toast(`Customer: ${found.name}`, "ok"); }
       else if (!st.customer || c.phone) {
-        await new Promise((res) => openCustomerModal({ initial: c, onSaved: (cu) => setCustomer(cu), onClose: res }));
+        // estimates are only for existing customers; new ones are added in the Customers section
+        toast(`“${c.name || c.phone}” is not a customer yet. Tap Add new customer to add them.`, "err");
       }
     }
     const incomplete = [];

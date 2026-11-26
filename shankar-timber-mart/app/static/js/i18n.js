@@ -4,7 +4,7 @@ const D = {
   customer: ["Customer", "வாடிக்கையாளர்"], newCustomer: ["New Customer", "புதிய வாடிக்கையாளர்"],
   findCustomer: ["Find Customer", "வாடிக்கையாளர் தேடல்"], estimates: ["Estimates", "மதிப்பீடுகள்"],
   estimate: ["Estimate", "மதிப்பீடு"], newEstimate: ["New Estimate", "புதிய மதிப்பீடு"],
-  invoices: ["Invoices / Bills", "பில்கள்"], invoice: ["Invoice", "பில்"], payments: ["Payments", "பணம் வரவு"],
+  invoices: ["Invoices / Bills", "பில்கள்"], bills: ["Bills", "பில்கள்"], invoice: ["Invoice", "பில்"], payments: ["Payments", "பணம் வரவு"],
   receivePayment: ["Receive Payment", "பணம் பெறு"], reports: ["Reports", "அறிக்கைகள்"], products: ["Products", "பொருட்கள்"],
   priceList: ["Price List", "விலை பட்டியல்"], categories: ["Categories", "வகைகள்"], users: ["Staff & Users", "பணியாளர்கள்"],
   settings: ["Company Settings", "நிறுவன அமைப்புகள்"], audit: ["Audit Log", "தணிக்கை பதிவு"], trash: ["Recycle Bin", "நீக்கியவை"],

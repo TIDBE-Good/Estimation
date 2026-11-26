@@ -102,7 +102,8 @@ async function route() {
   if (!m) { titleEl.textContent = "Page not found"; root.innerHTML = `<div class="card">${icon("alert")} This page does not exist. <a href="#/">Go home</a></div>`; return; }
   if (m.perm === "admin" && !isAdmin()) { titleEl.textContent = "Not allowed"; root.innerHTML = `<div class="error-box">${icon("lock")} Only the admin can open this page.</div>`; return; }
   if (m.perm && m.perm !== "admin" && !can(m.perm)) { titleEl.textContent = "Not allowed"; root.innerHTML = `<div class="error-box">${icon("lock")} You do not have permission for this page. Ask the admin.</div>`; return; }
-  document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === m.nav));
+  const menuNav = m.nav;
+  document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === menuNav));
   root.innerHTML = loadingHTML();
   window.scrollTo(0, 0);
   const ctx = {
@@ -138,10 +139,10 @@ function shell() {
         ${navLink("/estimates/new", "newEstimate", "plus", "newEstimate")}
         ${navLink("/estimates", "estimates", "file", "estimates")}
         ${navLink("/invoices", "invoices", "receipt", "invoices")}
-        ${navLink("/customers", "customers", "users", "customers")}
         ${navLink("/payments", "payments", "wallet", "payments")}
         ${can("perm_view_reports") ? navLink("/reports", "reports", "chart", "reports") : ""}
         ${admin ? `<div class="nav-group">${t("admin")}</div>
+        ${navLink("/customers", "customers", "users", "customers")}
         ${navLink("/admin/prices", "priceList", "rupee", "priceList")}
         ${navLink("/admin/products", "products", "package", "products")}
         ${navLink("/admin/categories", "categories", "grid", "categories")}
@@ -173,7 +174,7 @@ function shell() {
       <a href="#/" data-nav="dashboard">${icon("home")}<span>${t("home")}</span></a>
       <a href="#/estimates" data-nav="estimates">${icon("file")}<span>${t("estimates")}</span></a>
       <a href="#/estimates/new" data-nav="newEstimate" class="big"><span class="bubble">${icon("plus")}</span><span>New</span></a>
-      <a href="#/customers" data-nav="customers">${icon("users")}<span>${t("customers")}</span></a>
+      <a href="#/invoices" data-nav="invoices">${icon("receipt")}<span>${t("bills")}</span></a>
       <a href="#" data-menu>${icon("menu")}<span>${t("more")}</span></a>
     </nav>
   </div>`;

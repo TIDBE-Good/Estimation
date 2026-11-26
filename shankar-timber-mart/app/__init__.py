@@ -54,6 +54,10 @@ def migrate(conn):
         conn.execute("ALTER TABLE products ADD COLUMN model_no TEXT")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_products_model_no ON products(model_no COLLATE NOCASE) "
                  "WHERE model_no IS NOT NULL AND model_no <> ''")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(customers)")}
+    for col in ("req_product_type", "req_product", "req_size", "req_colour"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE customers ADD COLUMN {col} TEXT")
 
 
 def bootstrap_database(path, admin_password=None):

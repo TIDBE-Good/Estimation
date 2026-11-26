@@ -36,13 +36,17 @@ def _money(v):
     return f2(v) if isinstance(v, Decimal) else v
 
 
-def build_document(conn, data, user):
-    """Validate + price + tax a draft. Returns dict with customer, lines (Decimal), totals."""
-    try:
-        cid = int(data.get("customer_id"))
-    except (TypeError, ValueError):
-        raise ApiError("Please choose a customer", field="customer_id")
-    customer = get_visible_customer(conn, cid)
+def build_document(conn, data, user, customer_optional=False):
+    """Validate + price + tax a draft. Returns dict with customer, lines (Decimal), totals.
+    customer_optional: only for price previews of a customer who is not saved yet (place of supply then comes
+    from place_state / place_state_code, or the shop's own state)."""
+    customer = None
+    if not (customer_optional and data.get("customer_id") in (None, "")):
+        try:
+            cid = int(data.get("customer_id"))
+        except (TypeError, ValueError):
+            raise ApiError("Please choose a customer", field="customer_id")
+        customer = get_visible_customer(conn, cid)
     items = data.get("items") or []
     if not isinstance(items, list) or not items:
         raise ApiError("Please add at least one item", field="items")
@@ -50,8 +54,8 @@ def build_document(conn, data, user):
         raise ApiError("Too many items in one document (max 200)", field="items")
     lines = [build_line(conn, it, user, i + 1) for i, it in enumerate(items)]
     settings = get_settings(conn)
-    place_name, place_code = resolve_state(data.get("place_state"), data.get("place_state_code")
-                                           or customer["state_code"])
+    fallback_code = customer["state_code"] if customer else (None if data.get("place_state") else settings["state_code"])
+    place_name, place_code = resolve_state(data.get("place_state"), data.get("place_state_code") or fallback_code)
     supply = "intra" if place_code == settings["state_code"] else "inter"
     lines, totals = compute(lines, data.get("discount_type") or "none", data.get("discount_value") or 0, supply,
                             round_off=settings["round_off"] == "1")
@@ -216,7 +220,7 @@ def calc_preview():
     """Live totals for the estimate editor. Same engine as save, nothing stored."""
     data = request.get_json(silent=True) or {}
     conn = get_db()
-    doc = build_document(conn, data, g.user)
+    doc = build_document(conn, data, g.user, customer_optional=True)
     return jsonify(items=[serialize_line(l) for l in doc["lines"]], totals=serialize_totals(doc["totals"]),
                    place_state=doc["place_state"], place_state_code=doc["place_state_code"],
                    supply_type=doc["supply_type"], tax_summary=tax_summary(doc["lines"], doc["supply_type"]))

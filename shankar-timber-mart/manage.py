@@ -16,6 +16,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# Windows consoles often default to cp1252, which can't print characters like "→".
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 from app import create_app  # noqa: E402
 from app.auth import hash_password, validate_password  # noqa: E402
 from app.db import connect  # noqa: E402
@@ -26,6 +31,15 @@ def cmd_run(args):
     app = create_app()
     host = args.host or os.environ.get("HOST", "0.0.0.0")
     port = int(args.port or os.environ.get("PORT", "8000"))
+    # On Windows a second copy can silently share the port with an older one, and then requests reach
+    # either copy at random (old code keeps answering). Refuse to start a second copy instead.
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1)
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            print(f"\n  Port {port} is already in use - Shankar Timber Mart (or another program) is already running.")
+            print(f"  Open http://localhost:{port}, or close the other window first, then start again.\n")
+            sys.exit(1)
     try:
         from waitress import serve
     except ImportError:

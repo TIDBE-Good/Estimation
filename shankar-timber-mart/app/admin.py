@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import os
+import re
 import sqlite3
 import tempfile
 
@@ -488,6 +489,9 @@ def put_settings():
             new[k] = clean_text(data[k], k, max_len=2000 if "terms" in k else 200)
     new["company_name"] = clean_text(new["company_name"], "company_name", required=True, max_len=100,
                                      label="Company name")
+    new["phones"] = re.sub(r"\s*,\s*", ", ", new["phones"].strip().strip(","))
+    if not re.fullmatch(r"[\d ,+\-]*", new["phones"]):
+        raise ApiError("Phone numbers can contain only numbers (separate two numbers with a comma)", field="phones")
     new["gstin"] = normalize_gstin(new["gstin"])
     new["state"], new["state_code"] = resolve_state(new.get("state"), new.get("state_code") if not data.get("state")
                                                     else None)
@@ -628,7 +632,7 @@ def backup():
 
 EXPORTS = {
     "customers": "SELECT code, name, phone, whatsapp, email, address, delivery_address, city, state, pincode, gstin,"
-                 " created_at, CASE WHEN is_deleted THEN 'deleted' ELSE 'active' END AS status FROM customers ORDER BY id",
+                 " req_product_type, req_product, req_size, req_colour, created_at, CASE WHEN is_deleted THEN 'deleted' ELSE 'active' END AS status FROM customers ORDER BY id",
     "products": "SELECT c.name AS category, p.name, p.model_no, p.subcategory, p.unit, p.pricing_basis, p.price_mode, p.price,"
                 " p.min_price, p.max_price, p.hsn, p.gst_rate, p.is_active FROM products p JOIN categories c"
                 " ON c.id = p.category_id ORDER BY c.sort_order, p.sort_order",
