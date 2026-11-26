@@ -40,14 +40,9 @@ export function takePending() { const p = pending; pending = null; return p; }
 
 // ---------------------------------------------------------------- FAB + panel
 export function initAssistant() {
+  // The floating microphone button (bottom-right) was removed on request; the assistant still opens from
+  // "Speak / Write" on the estimate screen.
   document.querySelector(".fab")?.remove();
-  const fab = document.createElement("button");
-  fab.className = "fab";
-  fab.title = "Assistant — speak, write or type an order";
-  fab.setAttribute("aria-label", "Open assistant: speak, write or type an order");
-  fab.innerHTML = icon("mic");
-  fab.addEventListener("click", () => openAssistant());
-  document.body.appendChild(fab);
 }
 
 export function openAssistant(prefill = "") {
