@@ -4,7 +4,7 @@
 // Read-only: it never saves, changes or deletes anything.
 import { api } from "./api.js";
 import { icon } from "./icons.js";
-import { barChart, bindChartTips, esc, inr0, modal, store, toast, whatsappLink } from "./ui.js";
+import { barChart, bindChartTips, esc, fdate, inr, inr0, modal, store, toast, whatsappLink, whatsappPdf } from "./ui.js";
 import { speechSupported, startListening } from "./assistant.js";
 import { loadMemory, vocabulary } from "./voicelearn.js";
 
@@ -227,6 +227,7 @@ function replyHTML(r, u) {
 
 function actionHTML(a) {
   const ic = icon(a.icon || "right");
+  if (a.pdf) return `<button class="btn btn-sm ai-wa" type="button" data-k="${keep({ pdf: a.pdf })}">${ic} ${esc(a.label)}</button>`;
   if (a.wa) return `<a class="btn btn-sm ai-wa" href="${esc(whatsappLink(a.wa.phone, a.wa.text))}" target="_blank" rel="noopener">${ic} ${esc(a.label)}</a>`;
   if (a.href && a.href.startsWith("tel:")) return `<a class="btn btn-sm" href="${esc(a.href)}">${ic} ${esc(a.label)}</a>`;
   return `<button class="btn btn-sm" type="button" data-k="${keep({ href: a.href })}">${ic} ${esc(a.label)}</button>`;
@@ -263,6 +264,18 @@ function go(href) {
   setTimeout(() => { location.hash = href; }, 0);
 }
 
+// the estimate / invoice PDF to the customer on WhatsApp (same message as the document page)
+function sendPdf(p) {
+  const st = store.meta?.settings || {};
+  const sign = `— ${st.company_name || ""}${st.phones ? ", " + st.phones : ""}`;
+  const inv = p.kind === "invoice";
+  const text = inv
+    ? `Dear ${p.name}, thank you for your purchase. Invoice ${p.number} dated ${fdate(p.date)}: total ${inr(p.total)}, paid ${inr(p.paid || 0)}, balance ${inr(p.balance || 0)}. ${sign}`
+    : `Dear ${p.name}, please find our quotation ${p.number} dated ${fdate(p.date)} for ${inr(p.total)} (incl. GST)${p.valid_until ? `, valid till ${fdate(p.valid_until)}` : ""}. ${sign}`;
+  whatsappPdf({ url: `/api/pdf/${p.kind}/${p.id}`, filename: `${inv ? "Invoice" : "Quotation"}_${String(p.number).replaceAll("/", "-")}.pdf`,
+    phone: p.phone, name: p.name, text, what: inv ? "invoice" : "quotation" });
+}
+
 function onLogClick(e) {
   const b = e.target.closest("[data-k]");
   if (!b) return;
@@ -270,6 +283,7 @@ function onLogClick(e) {
   if (!x) return;
   e.preventDefault();
   if (x.replay) { S.voiceTurn = false; speak(x.replay); return; }
+  if (x.pdf) { sendPdf(x.pdf); return; }
   if (x.href) { go(x.href); return; }
   if (x.teach) { ask(x.ask, { teach: x.teach }); return; }
   if (x.ask) ask(x.ask, { pick: x.pick });

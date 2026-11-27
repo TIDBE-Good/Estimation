@@ -1658,6 +1658,14 @@ def a_today(conn, q, r):
               q.t("Top products this week", "இந்த வாரம் அதிகம் விற்ற பொருட்கள்"), q.t("How do I make a bill?", "பில் எப்படி போடுவது?"))
 
 
+def doc_pdf(kind, d, phone):
+    """What the app needs to send this estimate / invoice PDF on WhatsApp (read only: nothing is saved)."""
+    return {"kind": kind, "id": d["id"], "number": d["number"], "name": d["bill_name"], "phone": phone or "",
+            "date": d.get("invoice_date") if kind == "invoice" else d.get("estimate_date"),
+            "valid_until": d.get("valid_until"), "total": d["grand_total"],
+            "paid": d.get("amount_paid"), "balance": d.get("balance")}
+
+
 def a_doc(conn, q, r):
     kind, d = q.doc
     items = rows(conn, """SELECT name, variant_name, qty, unit, measure, pricing_basis, total FROM doc_items
@@ -1680,6 +1688,8 @@ def a_doc(conn, q, r):
             r.listing(q.t("Items", "பொருட்கள்"), lines)
         r.action(q.t("Open bill", "பில் திற"), href=href, icon="receipt")
         r.action(q.t("Customer", "வாடிக்கையாளர்"), href=f"#/customers/{d['customer_id']}", icon="user")
+        if d["status"] != "cancelled":
+            r.action(q.t("Send PDF on WhatsApp", "PDF வாட்ஸ்அப்பில் அனுப்பு"), icon="chat", pdf=doc_pdf("invoice", d, phone))
         if d["balance"] and d["status"] in ("unpaid", "partial") and phone:
             r.action(q.t("WhatsApp reminder", "வாட்ஸ்அப் நினைவூட்டல்"), icon="chat", wa={"phone": phone, "text": reminder_text(q, d["bill_name"], d["balance"])})
     else:
@@ -1698,6 +1708,8 @@ def a_doc(conn, q, r):
         if d.get("invoice_id"):
             r.action(q.t("Open its bill", "அதன் பில்"), href=f"#/invoices/{d['invoice_id']}", icon="receipt")
         r.action(q.t("Customer", "வாடிக்கையாளர்"), href=f"#/customers/{d['customer_id']}", icon="user")
+        if d["status"] != "cancelled":
+            r.action(q.t("Send PDF on WhatsApp", "PDF வாட்ஸ்அப்பில் அனுப்பு"), icon="chat", pdf=doc_pdf("estimate", d, phone))
     if q.nav_verb:
         r.navigate = href
 
@@ -1967,9 +1979,9 @@ class Reply:
     def steps(self, title, items):
         self.cards.append({"type": "steps", "title": title, "items": items})
 
-    def action(self, label, href=None, icon="right", wa=None):
+    def action(self, label, href=None, icon="right", wa=None, pdf=None):
         if len(self.actions) < 5:
-            self.actions.append({k: v for k, v in {"label": label, "href": href, "icon": icon, "wa": wa}.items() if v})
+            self.actions.append({k: v for k, v in {"label": label, "href": href, "icon": icon, "wa": wa, "pdf": pdf}.items() if v})
 
     def suggest(self, *items):
         for s in items:

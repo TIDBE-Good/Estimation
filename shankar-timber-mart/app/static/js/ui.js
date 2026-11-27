@@ -234,6 +234,107 @@ export function whatsappLink(phone, text) {
   return `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
 }
 
+// Send an estimate / invoice PDF to the customer on WhatsApp.
+// A wa.me link can only carry text, so the PDF file itself goes through the device share sheet
+// (phone: Share → WhatsApp → customer; Windows: Share → WhatsApp app). Where that is not possible the PDF is
+// downloaded and the customer's own chat is opened with the message ready, to attach the file with 📎.
+export function whatsappPdf({ url, filename, phone, name, text, what = "PDF" }) {
+  const coarse = window.matchMedia?.("(pointer: coarse)").matches;
+  const digits = String(phone || "").replace(/\D/g, "").replace(/^0+/, "");
+  const m = modal({
+    title: `${icon("chat")} Send ${esc(what)} on WhatsApp`, size: "narrow wa-send",
+    body: `<div class="wa-file"><span class="wa-file-ic">${icon("file")}</span>
+        <div class="grow"><b class="wa-fname">${esc(filename)}</b><div class="small muted" data-wa-state>${icon("clock")} Preparing the PDF…</div></div>
+        <button class="btn btn-sm" type="button" data-wa-retry hidden>${icon("refresh")} Try again</button></div>
+      ${field({ name: "wa_phone", label: `${esc(name || "Customer")}'s WhatsApp number`, type: "tel", value: digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits, attrs: digitAttrs("phone") + ' maxlength="13"', placeholder: "10-digit mobile number" })}
+      ${field({ name: "wa_text", label: "Message (sent with the PDF)", type: "textarea", value: text, attrs: 'rows="4"' })}
+      <div class="wa-ways">
+        <button class="btn btn-wa wa-way" type="button" data-way="share" hidden disabled>${icon("share")}<span><b>Send PDF on WhatsApp</b><small>Choose WhatsApp, then ${esc(name || "the customer")}</small></span></button>
+        <button class="btn wa-way" type="button" data-way="chat" disabled>${icon("chat")}<span><b>Open ${esc(name || "customer")}'s chat + download PDF</b><small>Then attach it with 📎 → Document</small></span></button>
+      </div>
+      <div class="wa-help small" data-wa-help hidden></div>`,
+    foot: `<button class="btn" data-close>${icon("x")} Close</button>`,
+  });
+  const el = m.el;
+  const $ = (s) => el.querySelector(s);
+  const state = $("[data-wa-state]"), shareBtn = $('[data-way="share"]'), chatBtn = $('[data-way="chat"]'), help = $("[data-wa-help]");
+  let file = null;
+
+  const number = () => {
+    const d = $("[name=wa_phone]").value.replace(/\D/g, "").replace(/^0+/, "");
+    if (d.length === 10) return /^[6-9]/.test(d) ? "91" + d : "";
+    if (d.length === 12 && d.startsWith("91")) return /^[6-9]/.test(d.slice(2)) ? d : "";
+    return d.length >= 11 && d.length <= 13 ? d : "";
+  };
+  const showHelp = (html) => { help.innerHTML = html; help.hidden = false; };
+
+  async function prepare() {
+    state.innerHTML = `${icon("clock")} Preparing the PDF…`;
+    $("[data-wa-retry]").hidden = true;
+    shareBtn.disabled = chatBtn.disabled = true;
+    try {
+      const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) {
+        let msg = "Could not create the PDF";
+        try { msg = (await res.json()).error || msg; } catch {}
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      if (!blob.size) throw new Error("The PDF came back empty");
+      file = new File([blob], filename, { type: "application/pdf" });
+      if (!el.isConnected) return;
+      state.innerHTML = `${icon("ok")} PDF ready · ${Math.max(1, Math.round(blob.size / 1024))} KB`;
+      let canFiles = false;
+      try { canFiles = !!(navigator.canShare && navigator.canShare({ files: [file] })); } catch {}
+      shareBtn.hidden = !canFiles;
+      shareBtn.disabled = chatBtn.disabled = false;
+      // phones: the share sheet sends the file straight into WhatsApp, so it is the main way;
+      // computers: opening the customer's chat is surer (the Windows share list only shows WhatsApp when its app is installed)
+      shareBtn.classList.toggle("btn-wa", !!coarse); chatBtn.classList.toggle("btn-wa", !coarse || !canFiles);
+      if (canFiles && !coarse) { shareBtn.querySelector("small").textContent = "Windows share → WhatsApp app → the customer"; chatBtn.after(shareBtn); }
+    } catch (e) {
+      if (!el.isConnected) return;
+      state.innerHTML = `<span style="color:var(--danger)">${icon("alert")} ${esc(e.message || "Could not create the PDF")}</span>`;
+      $("[data-wa-retry]").hidden = false;
+    }
+  }
+
+  shareBtn.addEventListener("click", async () => {
+    if (!file) return;
+    const msg = $("[name=wa_text]").value.trim();
+    try {
+      await navigator.share({ files: [file], text: msg });
+      toast(`${what.charAt(0).toUpperCase() + what.slice(1)} shared — check it reached ${name || "the customer"} in WhatsApp`, "ok");
+      m.close(true);
+    } catch (e) {
+      if (e?.name === "AbortError") return; // closed the share sheet: stay here so they can try again
+      showHelp(`${icon("info")} This device could not share the file directly. Use <b>Open chat + download PDF</b> instead.`);
+      shareBtn.hidden = true; chatBtn.classList.add("btn-wa");
+    }
+  });
+
+  chatBtn.addEventListener("click", () => {
+    if (!file) return;
+    const to = number();
+    const input = $("[name=wa_phone]");
+    if (!to) { setFieldError(el, "wa_phone", "Enter the customer's 10-digit WhatsApp number"); input.focus(); return; }
+    clearErrors(el);
+    const msg = $("[name=wa_text]").value.trim();
+    // open the chat first (keeps the click's popup permission), then save the PDF
+    window.open(`https://wa.me/${to}?text=${encodeURIComponent(msg)}`, "_blank", "noopener");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file); a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    showHelp(`${icon("ok")} <b>${esc(filename)}</b> is saved in Downloads and ${esc(name || "the customer")}'s chat is open.<br>
+      In the chat: tap <b>📎 (attach) → Document</b> and pick the file${coarse ? "" : " — or drag it from Downloads into the chat"} → Send.`);
+    toast("PDF downloaded — attach it in the WhatsApp chat", "ok");
+  });
+  $("[data-wa-retry]").addEventListener("click", prepare);
+  prepare();
+  return m;
+}
+
 export function describeItem(it) {
   const parts = [];
   if (it.variant_name) parts.push(it.variant_name);

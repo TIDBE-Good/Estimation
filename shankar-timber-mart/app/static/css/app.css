@@ -750,3 +750,24 @@ button.ai-row-btn:hover { background: var(--surface-2); }
 .ai-hl > svg:last-child { color: var(--faint); }
 .ai-hl.t-danger svg:first-child { color: var(--danger); } .ai-hl.t-warn svg:first-child { color: var(--warning); }
 .modal.ai-panel .ai-ask .btn { flex: none; } /* phones: the send button keeps its size */
+
+/* ---------- Send PDF on WhatsApp */
+.btn-wa-soft { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, var(--border)); }
+.btn-wa-soft:hover { background: var(--success-soft); }
+.wa-file { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); margin-bottom: 14px; }
+.wa-file .grow { flex: 1; min-width: 0; }
+.wa-fname { display: block; overflow-wrap: anywhere; }
+.wa-file [data-wa-state] svg { width: 14px; height: 14px; vertical-align: -2px; }
+.wa-file-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; flex: none; color: #fff; background: #c62828; }
+.wa-ways { display: grid; gap: 10px; margin-top: 4px; }
+.wa-way { display: flex; align-items: center; gap: 12px; justify-content: flex-start; text-align: left; min-height: 60px; padding: 10px 14px; white-space: normal; }
+.wa-way > svg { width: 22px; height: 22px; flex: none; }
+.wa-way span { display: block; min-width: 0; }
+.wa-way b { display: block; }
+.wa-way small { display: block; font-weight: 500; opacity: .85; }
+.wa-way[hidden] { display: none; }
+.btn.btn-wa { background: #1f9d55; border-color: #1f9d55; color: #fff; }
+.btn.btn-wa:hover:not(:disabled) { background: #188146; border-color: #188146; }
+.wa-way:disabled { opacity: .55; cursor: wait; }
+.wa-help { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--success-soft); line-height: 1.5; }
+.wa-help svg { width: 16px; height: 16px; vertical-align: -3px; }

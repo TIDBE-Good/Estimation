@@ -1,7 +1,7 @@
 // Shared pieces for estimates & invoices: preview, convert dialog, payment dialog, PDF actions.
 import { api } from "../api.js";
 import { icon } from "../icons.js";
-import { badge, busy, can, describeItem, esc, fdate, fdatetime, field, formData, inr, isAdmin, modal, num, nowTime, printPdf, qtyText, rateUnit, sharePdf, showError, store, today, toast, uid, whatsappLink, addDays } from "../ui.js";
+import { badge, busy, can, describeItem, esc, fdate, fdatetime, field, formData, inr, isAdmin, modal, num, nowTime, printPdf, qtyText, rateUnit, sharePdf, showError, store, today, toast, uid, whatsappPdf, addDays } from "../ui.js";
 
 export function totalsHTML(d) {
   const intra = d.supply_type === "intra";
@@ -64,7 +64,7 @@ export function pdfButtonsHTML() {
   return `<button class="btn" data-doc="pdf">${icon("download")} PDF</button>
     <button class="btn" data-doc="print">${icon("printer")} Print</button>
     <button class="btn" data-doc="share">${icon("share")} Share PDF</button>
-    <a class="btn" data-doc="wa" target="_blank" rel="noopener">${icon("chat")} WhatsApp</a>
+    <button class="btn btn-wa-soft" type="button" data-doc="wa" title="Send the PDF to the customer on WhatsApp">${icon("chat")} WhatsApp PDF</button>
     <a class="btn" data-doc="mail">${icon("mail")} Email</a>`;
 }
 
@@ -80,7 +80,11 @@ export function bindPdfButtons(root, kind, d) {
   each('[data-doc="pdf"]', (b) => b.addEventListener("click", () => window.open(url + "?download=1", "_blank")));
   each('[data-doc="print"]', (b) => b.addEventListener("click", () => printPdf(url)));
   each('[data-doc="share"]', (b) => b.addEventListener("click", () => sharePdf(url, fname, msg)));
-  each('[data-doc="wa"]', (a) => { a.href = whatsappLink(d.customer_whatsapp || d.bill_phone, msg); });
+  // WhatsApp: the PDF itself goes to the customer (share sheet), or their chat opens with the PDF downloaded to attach
+  each('[data-doc="wa"]', (b) => b.addEventListener("click", () => whatsappPdf({
+    url, filename: fname, phone: d.customer_whatsapp || d.bill_phone, name: d.bill_name, text: msg,
+    what: kind === "invoice" ? "invoice" : "quotation",
+  })));
   // Email: a ready-written mail to the customer; the PDF is downloaded at the same time so it can be attached
   const subject = `${kind === "invoice" ? "Invoice" : "Quotation"} ${d.number} – ${company}`;
   const body = `${msg}\n\nThe ${kind === "invoice" ? "invoice" : "quotation"} PDF (${fname}) is attached.`;
