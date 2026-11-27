@@ -632,7 +632,7 @@ def backup():
 
 EXPORTS = {
     "customers": "SELECT code, name, phone, whatsapp, email, address, delivery_address, city, state, pincode, gstin,"
-                 " req_product_type, req_product, req_size, req_colour, created_at, CASE WHEN is_deleted THEN 'deleted' ELSE 'active' END AS status FROM customers ORDER BY id",
+                 " req_product_type, req_product, req_size, req_colour, req_items AS all_products, created_at, CASE WHEN is_deleted THEN 'deleted' ELSE 'active' END AS status FROM customers ORDER BY id",
     "products": "SELECT c.name AS category, p.name, p.model_no, p.subcategory, p.unit, p.pricing_basis, p.price_mode, p.price,"
                 " p.min_price, p.max_price, p.hsn, p.gst_rate, p.is_active FROM products p JOIN categories c"
                 " ON c.id = p.category_id ORDER BY c.sort_order, p.sort_order",

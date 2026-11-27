@@ -10,6 +10,15 @@
   <link rel="apple-touch-icon" href="/static/img/icon-192.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/static/css/app.css">
+  <!-- fetch every start-up module at once instead of one after another (faster first open on phones) -->
+  <link rel="modulepreload" href="/static/js/app.js">
+  <link rel="modulepreload" href="/static/js/api.js">
+  <link rel="modulepreload" href="/static/js/icons.js">
+  <link rel="modulepreload" href="/static/js/i18n.js">
+  <link rel="modulepreload" href="/static/js/ui.js">
+  <link rel="modulepreload" href="/static/js/assistant.js">
+  <link rel="modulepreload" href="/static/js/inputhelper.js">
+  <link rel="modulepreload" href="/static/js/handwriting.js">
   <script type="module" src="/static/js/app.js"></script>
 </head>
 <body>

@@ -2,7 +2,7 @@
 import { api } from "../api.js";
 import { icon } from "../icons.js";
 import { loadCatalog } from "../app.js";
-import { busy, confirmDialog, esc, showError, toast } from "../ui.js";
+import { busy, confirmDialog, debounce, esc, showError, toast } from "../ui.js";
 
 const BL = { unit: "per unit", sqft: "per sq.ft", cft: "per cu.ft", rft: "per r.ft" };
 
@@ -21,6 +21,7 @@ export async function render(ctx) {
     </div>
     <div class="table-wrap"><table class="table" data-table><thead><tr><th>Product / option</th><th>Rule</th><th class="num">Price ₹</th><th class="num">Min ₹</th><th class="num">Max ₹</th><th class="num">GST</th></tr></thead><tbody></tbody></table></div>
     <div class="sticky-bar"><div class="total"><span data-count>No changes</span><small>Prices exclude GST</small></div><button class="btn btn-primary btn-lg" data-save disabled>${icon("check")} Save all prices</button></div>`;
+  if (!root.isConnected) return; // the person already moved to another page while this one was loading
   document.body.classList.add("has-sticky");
   const tbody = root.querySelector("tbody");
   const changed = new Set();
@@ -37,7 +38,12 @@ export async function render(ctx) {
       ${p.variants.map((v) => `<tr data-p="${p.id}" data-v="${v.id}"><td style="padding-left:28px">↳ ${esc(v.name)}</td><td></td>
         <td class="num">${inp(v.price, 'data-f="price"')}</td><td class="num">${inp(v.min_price, 'data-f="min_price"')}</td><td class="num">${inp(v.max_price, 'data-f="max_price"')}</td><td></td></tr>`).join("")}`).join("")
       || `<tr><td colspan="6" class="center muted">Nothing to show</td></tr>`;
-    tbody.querySelectorAll("input, select").forEach((el) => el.addEventListener("input", () => {
+  };
+  // one listener for the whole table (hundreds of boxes) instead of one per box: much lighter on phones
+  tbody.addEventListener("input", (e) => {
+    const el = e.target;
+    if (!el.matches("input[data-f], select[data-f]")) return;
+    {
       const tr = el.closest("tr");
       const p = d.products.find((x) => x.id === Number(tr.dataset.p));
       const target = tr.dataset.v ? p.variants.find((v) => v.id === Number(tr.dataset.v)) : p;
@@ -46,9 +52,10 @@ export async function render(ctx) {
       changed.add(p.id); dirty = true;
       root.querySelector("[data-count]").textContent = `${changed.size} product(s) changed`;
       root.querySelector("[data-save]").disabled = false;
-    }));
-  };
-  root.querySelectorAll("[data-cat],[data-q],[data-unset]").forEach((el) => el.addEventListener("input", draw));
+    }
+  });
+  root.querySelectorAll("[data-cat],[data-unset]").forEach((el) => el.addEventListener("input", draw));
+  root.querySelector("[data-q]").addEventListener("input", debounce(draw, 200)); // redraw after a short pause in typing
   draw();
   root.querySelector("[data-save]").addEventListener("click", (e) => busy(e.currentTarget, async () => {
     const products = d.products.filter((p) => changed.has(p.id)).map((p) => ({ product_id: p.id, price_mode: p.price_mode, price: p.price, min_price: p.min_price, max_price: p.max_price, gst_rate: p.gst_rate,

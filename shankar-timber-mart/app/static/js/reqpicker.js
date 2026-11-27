@@ -3,7 +3,7 @@
 import { api } from "./api.js";
 import { icon } from "./icons.js";
 import { categoryArt, colourBg, colourTa, COMMON_COLOURS, productArt, sizeArt, usualSizes } from "./productart.js";
-import { esc, modal, store } from "./ui.js";
+import { esc, modal, scrollMode, store } from "./ui.js";
 
 // ---------------------------------------------------------------- catalogue
 export const catalog = () => store.catalog || { categories: [], products: [] };
@@ -15,11 +15,18 @@ export async function loadCatalog() {
 }
 
 // ---------------------------------------------------------------- choices: { value, label, art | bg, ta }
-export const categoryChoices = () => catalog().categories.map((c) => ({ value: c.name, label: c.name, ta: c.name_ta, art: categoryArt(c) }));
+// "Charges" (transport, loading, labour…) are added on the estimate itself, not something a customer asks for.
+const isCharges = (c) => /^charges?$/i.test(String(c?.name || "").trim());
+export const productCategories = () => catalog().categories.filter((c) => !isCharges(c));
+export const productsForCustomers = () => {
+  const ok = new Set(productCategories().map((c) => c.id));
+  return catalog().products.filter((p) => ok.has(p.category_id));
+};
+export const categoryChoices = () => productCategories().map((c) => ({ value: c.name, label: c.name, ta: c.name_ta, art: categoryArt(c) }));
 export const productChoices = (d) => {
   const cat = categoryOf(d.req_product_type);
-  const { categories, products } = catalog();
-  return products.filter((p) => !cat || p.category_id === cat.id)
+  const { categories } = catalog();
+  return productsForCustomers().filter((p) => !cat || p.category_id === cat.id)
     .map((p) => ({ value: p.name, label: p.name, ta: p.name_ta, art: productArt(p, categories.find((c) => c.id === p.category_id)),
       price: priceLabel(p), priceUnset: !p.price_set }));
 };
@@ -65,7 +72,8 @@ export const colourChoices = (d) => {
 /** A grid of picture tiles. */
 export function pickerHTML(kind, choices, val) {
   if (!choices.length) return "";
-  const on = (c) => String(val ?? "").toLowerCase() === String(c.value).toLowerCase();
+  const vals = (Array.isArray(val) ? val : [val]).map((v) => String(v ?? "").toLowerCase());
+  const on = (c) => vals.includes(String(c.value).toLowerCase());
   return `<div class="pick-grid ${kind === "colour" ? "pick-colours" : kind === "plain" ? "pick-plain" : ""}" role="group" aria-label="Tap to choose">${choices.map((c) => `
     <button type="button" class="pick" data-choice="${esc(c.value)}" aria-pressed="${on(c)}" aria-label="${esc(c.label)}">
       ${c.art || c.bg ? `<span class="pick-img"${c.bg ? ` style="background:${esc(c.bg)}"` : ""}>${c.art || ""}</span>` : ""}
@@ -164,99 +172,167 @@ export function chooseColour(d) {
   });
 }
 
-// ---------------------------------------------------------------- the form's requirement page
+// ---------------------------------------------------------------- the form's requirement page (several products)
 const KEYS = ["req_product_type", "req_product", "req_size", "req_colour"];
+let nextReqId = 1;
+
+/** Every product a customer asked for: from req_items (JSON list), or the single req_* fields of older records. */
+export function requirementItems(c = {}) {
+  let list = c.req_items;
+  if (typeof list === "string") { try { list = JSON.parse(list || "[]"); } catch { list = []; } }
+  if (!Array.isArray(list)) list = [];
+  list = list.filter((x) => x && (x.req_product || x.req_product_type));
+  if (!list.length && (c.req_product || c.req_product_type)) list = [c];
+  return list.map((x) => Object.fromEntries(KEYS.map((k) => [k, String(x[k] ?? "")])));
+}
 
 /** Hidden inputs (so the form saves them) plus a box the picker draws into. */
 export function requirementHTML(c = {}) {
+  const items = requirementItems(c);
+  const first = items[0] || {};
   return `<div class="req-picker" data-req-picker>
-    ${KEYS.map((k) => `<input type="hidden" name="${k}" value="${esc(c[k] || "")}">`).join("")}
+    ${KEYS.map((k) => `<input type="hidden" name="${k}" value="${esc(first[k] || "")}">`).join("")}
+    <input type="hidden" name="req_items" value="${esc(JSON.stringify(items))}">
     <div data-req-view><div class="page-loading" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div></div></div>
   </div>`;
 }
 
-/** Wires the requirement page: tap a type, then a model; the size and colour pop-ups follow. */
+/**
+ * Wires the requirement page: tap a type, then one or more models (each asks its size and colour in pop-ups).
+ * The chosen products are listed with Change / Remove. From outside: box._items(), box._setItems(list), box._refresh().
+ */
 export function bindRequirementPicker(root) {
   const box = root.querySelector("[data-req-picker]");
   if (!box) return;
   const view = box.querySelector("[data-req-view]");
   const input = (k) => box.querySelector(`input[name="${k}"]`);
-  const d = () => Object.fromEntries(KEYS.map((k) => [k, input(k).value]));
-  const set = (vals) => Object.entries(vals).forEach(([k, v]) => { input(k).value = v ?? ""; });
+  const withId = (x) => ({ ...Object.fromEntries(KEYS.map((k) => [k, String(x[k] ?? "")])), _id: x._id || `r${nextReqId++}` });
+  let items = requirementItems({ req_items: input("req_items").value }).map(withId);
+  let type = items.length ? items[items.length - 1].req_product_type : "";
+
+  /** Keeps the hidden inputs (what the form saves) in step: the list, and the first product in the single fields. */
+  function write() {
+    const plain = items.map((x) => Object.fromEntries(KEYS.map((k) => [k, x[k] || ""])));
+    input("req_items").value = JSON.stringify(plain);
+    KEYS.forEach((k) => { input(k).value = plain[0]?.[k] || ""; });
+    box.dispatchEvent(new CustomEvent("req-change", { bubbles: true }));
+  }
+
+  function cardHTML(x, n) {
+    const p = productOf(x.req_product);
+    const cats = catalog().categories;
+    const art = p ? productArt(p, cats.find((c) => c.id === p.category_id)) : categoryArt(categoryOf(x.req_product_type) || { name: x.req_product_type });
+    return `<div class="req-chosen" data-item="${esc(x._id)}">
+      <div class="req-chosen-img">${art}</div>
+      <div class="req-chosen-info">
+        <div class="req-chosen-name"><span class="req-item-no">${n}</span>${esc(x.req_product || x.req_product_type)}</div>
+        ${x.req_product_type && x.req_product ? `<div class="muted small">${esc(x.req_product_type)}${p ? ` · ${esc(priceLabel(p))}` : ""}</div>` : ""}
+        <div class="req-chosen-row"><span class="muted">Size</span><b>${esc(x.req_size || "—")}</b>
+          <button type="button" class="btn btn-sm ${x.req_size ? "" : "btn-primary"}" data-change-size>${icon(x.req_size ? "edit" : "plus")} ${x.req_size ? "Change" : "Choose size"}</button></div>
+        <div class="req-chosen-row"><span class="muted">Colour</span><b class="req-colour-val">${colourBg(x.req_colour) ? `<span class="req-dot" style="background:${esc(colourBg(x.req_colour))}"></span>` : ""}${esc(x.req_colour || "—")}</b>
+          <button type="button" class="btn btn-sm ${x.req_colour ? "" : "btn-primary"}" data-change-colour>${icon(x.req_colour ? "edit" : "plus")} ${x.req_colour ? "Change" : "Choose colour"}</button></div>
+        <div class="req-card-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-again>${icon("copy")} Add again (another size)</button>
+          <button type="button" class="btn btn-ghost btn-sm req-clear" data-remove>${icon("x")} Remove</button>
+        </div>
+      </div></div>`;
+  }
 
   function render({ scrollTo = "" } = {}) {
-    const v = d();
-    const p = productOf(v.req_product);
-    const cats = catalog().categories;
-    const models = v.req_product_type ? productChoices(v) : [];
+    const models = type ? productChoices({ req_product_type: type }) : [];
+    const chosenNames = items.map((x) => x.req_product).filter(Boolean);
     view.innerHTML = `
       <div class="req-head"><span class="req-num">1</span><span>Type of product <small class="ta muted" lang="ta">பொருள் வகை</small></span></div>
-      <div data-grid="type">${pickerHTML("art", categoryChoices(), v.req_product_type)}</div>
-      ${v.req_product_type ? `
-        <div class="req-head" data-models-head><span class="req-num">2</span><span>Choose the model <small class="ta muted" lang="ta">மாடல்</small></span></div>
-        <div data-grid="product">${pickerHTML("art", models, v.req_product)}</div>
+      <div data-grid="type">${pickerHTML("art", categoryChoices(), type)}</div>
+      ${type ? `
+        <div class="req-head" data-models-head><span class="req-num">2</span><span>Choose the models <small class="ta muted" lang="ta">மாடல்கள்</small></span></div>
+        <div class="req-multi-hint">${icon("check")}<span><b>Tap every model the customer wants</b> — each tap adds a tick. Tap again to remove. You can also choose another type above and tick more.
+          <small class="ta" lang="ta">வேண்டிய எல்லா மாடல்களையும் தொடுங்கள்.</small></span></div>
+        <div data-grid="product">${pickerHTML("art", models, chosenNames)}</div>
         <div class="size-own">
           <div class="size-own-title">${icon("edit")} Not in the pictures? <small class="ta muted" lang="ta">படத்தில் இல்லையா?</small></div>
-          <div class="req-other-row"><input class="input" data-own-product autocomplete="off" maxlength="120" placeholder="Type the product name"
-            value="${v.req_product && !models.some((m) => m.value === v.req_product) ? esc(v.req_product) : ""}">
-          <button type="button" class="btn btn-primary" data-use-product>${icon("right")} Next</button></div>
+          <div class="req-other-row"><input class="input" data-own-product autocomplete="off" maxlength="120" placeholder="Type the product name">
+          <button type="button" class="btn btn-primary" data-use-product>${icon("plus")} Add</button></div>
           <div class="field-error" data-own-err hidden></div>
         </div>` : ""}
-      ${v.req_product ? `
-        <div class="req-head" data-chosen-head><span class="req-num">${icon("check")}</span><span>Chosen requirement <small class="ta muted" lang="ta">தேர்வு</small></span></div>
-        <div class="req-chosen">
-          <div class="req-chosen-img">${p ? productArt(p, cats.find((c) => c.id === p.category_id)) : categoryArt(categoryOf(v.req_product_type) || { name: v.req_product_type })}</div>
-          <div class="req-chosen-info">
-            <div class="req-chosen-name">${esc(v.req_product)}</div>
-            ${v.req_product_type ? `<div class="muted small">${esc(v.req_product_type)}</div>` : ""}
-            <div class="req-chosen-row"><span class="muted">Size</span><b>${esc(v.req_size || "—")}</b><button type="button" class="btn btn-sm" data-change-size>${icon("edit")} Change</button></div>
-            <div class="req-chosen-row"><span class="muted">Colour</span><b class="req-colour-val">${colourBg(v.req_colour) ? `<span class="req-dot" style="background:${esc(colourBg(v.req_colour))}"></span>` : ""}${esc(v.req_colour || "—")}</b><button type="button" class="btn btn-sm" data-change-colour>${icon("edit")} Change</button></div>
-            <button type="button" class="btn btn-ghost btn-sm req-clear" data-clear>${icon("x")} Remove requirement</button>
-          </div>
-        </div>` : ""}`;
-    if (scrollTo) view.querySelector(scrollTo)?.scrollIntoView({ block: "start", behavior: "smooth" });
+      ${items.length ? `
+        <button type="button" class="req-count-bar" data-goto-chosen>${icon("check")}<span><b>${items.length} product${items.length === 1 ? "" : "s"} chosen</b>
+          — set size and colour below</span>${icon("right")}</button>
+        <div class="req-head" data-chosen-head><span class="req-num">${icon("check")}</span><span>Chosen products (${items.length})
+          <small class="ta muted" lang="ta">தேர்ந்தெடுத்தவை</small></span></div>
+        <div class="req-list">${items.map((x, k) => cardHTML(x, k + 1)).join("")}</div>
+        <div class="small muted req-more-hint">${icon("plus")} To add more products, tick more models above (or choose another type first).</div>` : ""}`;
+    if (scrollTo) view.querySelector(scrollTo)?.scrollIntoView({ block: "start", behavior: scrollMode() });
   }
 
-  async function sizeThenColour() {
-    const size = await chooseSize(d());
-    if (size === undefined) return render({ scrollTo: "[data-chosen-head]" }); // closed: keep what was there
-    set({ req_size: size });
+  /** A new product: its size, then its colour. Closing the size pop-up (✕) does not add it. */
+  /** Adds a product to the list (its size and colour are chosen on its card). */
+  function addProduct(name) {
+    const p = productOf(name);
+    const cat = p ? catalog().categories.find((c) => c.id === p.category_id) : null;
+    items.push(withId({ req_product_type: cat?.name || type, req_product: name, req_size: "", req_colour: "" }));
+    write();
     render();
-    const colour = await chooseColour(d());
-    if (colour !== undefined) set({ req_colour: colour });
-    render({ scrollTo: "[data-chosen-head]" });
   }
-  function pickProduct(name) {
-    const v = d();
-    if (name !== v.req_product) set({ req_size: "", req_colour: "" }); // a different model: ask its size and colour afresh
-    set({ req_product: name });
-    render();
-    sizeThenColour();
+  /** A tap on a model picture: tick it (add) — or, if it is already ticked, untick it (remove its last entry). */
+  function toggleModel(name) {
+    const idx = items.map((x) => String(x.req_product).toLowerCase()).lastIndexOf(String(name).toLowerCase());
+    if (idx >= 0) { items.splice(idx, 1); write(); render(); }
+    else addProduct(name);
   }
 
-  view.addEventListener("click", (e) => {
+  view.addEventListener("click", async (e) => {
     const tile = e.target.closest(".pick");
     if (tile) {
       const grid = tile.closest("[data-grid]")?.dataset.grid;
-      if (grid === "type") {
-        if (tile.dataset.choice !== d().req_product_type) set({ req_product_type: tile.dataset.choice, req_product: "", req_size: "", req_colour: "" });
-        render({ scrollTo: "[data-models-head]" });
-      } else if (grid === "product") pickProduct(tile.dataset.choice);
+      if (grid === "type") { type = tile.dataset.choice; render({ scrollTo: "[data-models-head]" }); }
+      else if (grid === "product") toggleModel(tile.dataset.choice);
       return;
     }
     if (e.target.closest("[data-use-product]")) {
       const v = view.querySelector("[data-own-product]").value.replace(/\s+/g, " ").trim();
       if (!v) { const err = view.querySelector("[data-own-err]"); err.textContent = "Type the product name, or tap a picture"; err.hidden = false; return; }
-      pickProduct(v);
-    } else if (e.target.closest("[data-change-size]")) sizeThenColour();
-    else if (e.target.closest("[data-change-colour]")) chooseColour(d()).then((c) => { if (c !== undefined) { set({ req_colour: c }); render(); } });
-    else if (e.target.closest("[data-clear]")) { set({ req_product_type: "", req_product: "", req_size: "", req_colour: "" }); render(); }
+      addProduct(v);
+      return;
+    }
+    if (e.target.closest("[data-goto-chosen]")) { view.querySelector("[data-chosen-head]")?.scrollIntoView({ block: "start", behavior: scrollMode() }); return; }
+    const card = e.target.closest("[data-item]");
+    const x = card && items.find((it) => it._id === card.dataset.item);
+    if (!x) return;
+    if (e.target.closest("[data-change-size]")) {
+      const size = await chooseSize(x);
+      if (size !== undefined) { x.req_size = size; write(); render(); }
+    } else if (e.target.closest("[data-change-colour]")) {
+      const colour = await chooseColour(x);
+      if (colour !== undefined) { x.req_colour = colour; write(); render(); }
+    } else if (e.target.closest("[data-again]")) { // the same model once more (e.g. in another size)
+      const k = items.indexOf(x);
+      items.splice(k + 1, 0, withId({ ...x, _id: "", req_size: "", req_colour: "" }));
+      write();
+      render();
+    } else if (e.target.closest("[data-remove]")) {
+      items = items.filter((it) => it !== x);
+      write();
+      render();
+    }
   });
   view.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target.matches("[data-own-product]")) { e.preventDefault(); view.querySelector("[data-use-product]").click(); }
   });
 
-  box._refresh = () => render(); // redraw after the hidden values are filled in from outside (e.g. an existing customer)
+  box._items = () => items.map((x) => ({ ...x }));
+  box._setItems = (list) => {
+    items = requirementItems({ req_items: list }).map(withId);
+    if (items.length) type = items[items.length - 1].req_product_type;
+    write();
+    render();
+    return box._items();
+  };
+  box._refresh = () => { // the hidden values were filled in from outside (e.g. an existing customer)
+    items = requirementItems({ req_items: input("req_items").value, ...Object.fromEntries(KEYS.map((k) => [k, input(k).value])) }).map(withId);
+    if (items.length) type = items[items.length - 1].req_product_type;
+    render();
+  };
   loadCatalog().then(() => render()).catch(() => {
     view.innerHTML = `<div class="error-box">${icon("alert")} Could not load the product pictures. You can still save the customer.</div>`;
   });

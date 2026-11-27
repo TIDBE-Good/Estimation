@@ -370,6 +370,51 @@ def test_phone_numbers_accept_only_numbers(admin, app):
     assert s["phones"] == "98422 12578, 98422 12576"
 
 
+def test_customer_can_ask_for_several_products(admin):
+    import json
+    items = [{"req_product_type": "Plywood & MDF", "req_product": "Commercial Plywood", "req_size": "8 x 4 ft", "req_colour": "Teak"},
+             {"req_product_type": "Doors", "req_product": "Flush Door", "req_size": "7 x 3 ft", "req_colour": ""},
+             {"req_product_type": "Doors", "req_product": "", "req_size": "", "req_colour": ""}]
+    c = new_customer(admin, req_items=json.dumps(items))
+    saved = json.loads(c["req_items"])
+    assert [x["req_product"] for x in saved] == ["Commercial Plywood", "Flush Door", ""]
+    assert c["req_product"] == "Commercial Plywood" and c["req_size"] == "8 x 4 ft"  # single fields = first product
+    # the form sends the list itself; removing all products clears everything
+    upd = admin.ok("put", f"/api/customers/{c['id']}", {**c, "req_items": [], "req_product_type": "", "req_product": "",
+                                                      "req_size": "", "req_colour": ""})["customer"]
+    assert upd["req_items"] == "" and upd["req_product"] == ""
+    # an older client sending only the single fields still works
+    c2 = new_customer(admin, phone="9876500011", req_product="Flush Door", req_product_type="Doors")
+    assert json.loads(c2["req_items"]) == [{"req_product_type": "Doors", "req_product": "Flush Door", "req_size": "", "req_colour": ""}]
+    # a new list always wins over stale single fields sent with it
+    c3 = new_customer(admin, phone="9876500014", req_items=[items[0]])
+    upd = admin.ok("put", f"/api/customers/{c3['id']}", {**c3, "req_items": [items[1], items[2]]})["customer"]
+    assert [x["req_product"] for x in json.loads(upd["req_items"])] == ["Flush Door", ""]
+    upd = admin.ok("put", f"/api/customers/{c3['id']}", {**upd, "req_items": [items[0]], "req_product": "", "req_product_type": ""})["customer"]
+    assert [x["req_product"] for x in json.loads(upd["req_items"])] == ["Commercial Plywood"]
+    r = admin.req("post", "/api/customers", {"name": "Bad", "phone": "9876500012", "req_items": "not json"})
+    assert r.status_code == 400 and r.get_json()["field"] == "req_items"
+    r = admin.req("post", "/api/customers", {"name": "Many", "phone": "9876500013", "req_items": [items[0]] * 31})
+    assert r.status_code == 400 and r.get_json()["field"] == "req_items"
+
+
+def test_voice_learns_corrections_for_the_whole_shop(admin, app):
+    r = admin.ok("post", "/api/voice/learn", {"kind": "city", "heard": "Madras!", "value": "Madurai", "lang": "en-IN"})
+    assert r["learned"] is True
+    admin.ok("post", "/api/voice/learn", {"kind": "city", "heard": "madras", "value": "Madurai"})  # said again: counts up
+    admin.ok("post", "/api/voice/learn", {"kind": "req_product", "heard": "பிளைவுட்", "value": "Commercial Plywood", "lang": "ta-IN"})
+    assert admin.ok("post", "/api/voice/learn", {"kind": "city", "heard": "Salem", "value": "salem"})["learned"] is False
+    assert admin.req("post", "/api/voice/learn", {"kind": "password", "heard": "x", "value": "y"}).status_code == 400
+    new_customer(admin, phone="9876500031", city="Madurai")
+    emp = make_employee(admin, app, "voiceemp")
+    m = emp.ok("get", "/api/voice/memory")  # staff use what anyone in the shop taught it
+    got = {(x["kind"], x["heard"]): (x["value"], x["uses"]) for x in m["items"]}
+    assert got[("city", "madras")] == ("Madurai", 2) and got[("req_product", "பிளைவுட்")][0] == "Commercial Plywood"
+    assert "Madurai" in m["vocabulary"]["city"] and m["learned"] == 2
+    assert emp.req("delete", "/api/voice/memory").status_code == 403  # only the admin can wipe it
+    assert admin.ok("delete", "/api/voice/memory")["forgotten"] == 2
+
+
 def test_migration_adds_requirement_columns(tmp_path):
     import sqlite3
     from app import migrate
@@ -380,7 +425,7 @@ def test_migration_adds_requirement_columns(tmp_path):
     migrate(conn)
     migrate(conn)  # safe to run twice
     cols = {r[1] for r in conn.execute("PRAGMA table_info(customers)")}
-    assert {"req_product_type", "req_product", "req_size", "req_colour"} <= cols
+    assert {"req_product_type", "req_product", "req_size", "req_colour", "req_items"} <= cols
     assert conn.execute("SELECT name FROM customers").fetchone()[0] == "Old customer"
 
 
@@ -682,3 +727,71 @@ def test_spa_and_security_headers(app):
     assert "default-src 'self'" in r.headers["Content-Security-Policy"]
     assert c.get("/api/health").get_json()["ok"] is True
     assert c.get("/api/nope").status_code in (401, 404)
+
+
+# ------------------------------------------------------------------ offline AI assistant
+def _ask(c, text, ctx=None, **kw):
+    body = {"text": text, "lang": kw.pop("lang", "en-IN"), "context": ctx or {}}
+    body.update(kw)
+    return c.ok("post", "/api/agent/ask", body)
+
+
+def test_ai_assistant_understands_and_analyses(admin, app):
+    ids = set_prices(admin)
+    cust = new_customer(admin, name="Murugan Traders", phone="9876500041")
+    items = [{"product_id": ids["ply"], "variant_id": ids["ply18"], "qty": 10, "length": 8, "width": 4}]
+    est = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": items})["estimate"]
+    inv = admin.ok("post", f"/api/estimates/{est['id']}/convert", {"payment_method": "UPI", "payment_amount": 10000})["invoice"]
+    total, balance = inv["grand_total"], inv["balance"]
+    from app.agent import inr
+
+    d = _ask(admin, "today's sales")
+    assert d["understood"]["intent"] == "sales" and inr(total) in d["reply"]["say"]
+    d2 = _ask(admin, "and last month?", d["context"])  # follow-up keeps the question, changes the period
+    assert d2["understood"]["intent"] == "sales" and d2["understood"]["period"] == "last month"
+    d = _ask(admin, "who owes money?")
+    assert d["understood"]["intent"] == "dues" and inr(balance) in d["reply"]["say"] and "Murugan Traders" in d["reply"]["say"]
+    d = _ask(admin, "murugan balance")
+    assert d["understood"]["customer"] == "Murugan Traders" and inr(balance) in d["reply"]["say"]
+    assert any(a.get("wa") for a in d["reply"]["actions"])  # WhatsApp reminder button
+    d = _ask(admin, "price of 18 mm commercial plywood")
+    assert d["understood"]["product"] == "Commercial Plywood (18 mm)" and "₹88/sq.ft" in d["reply"]["say"]
+    assert _ask(admin, "top products this month")["reply"]["say"].count("Commercial Plywood") >= 1
+    assert _ask(admin, "how is my business this month?")["understood"]["intent"] == "analysis"
+    assert _ask(admin, "what should I do today?")["understood"]["intent"] == "today"
+    # Tamil and Tanglish
+    d = _ask(admin, "இந்த மாசம் சேல்ஸ் எவ்வளவு", lang="ta-IN")
+    assert d["understood"]["intent"] == "sales" and "விற்பனை" in d["reply"]["say"] and d["reply"]["speak_en"]
+    assert _ask(admin, "யார் பாக்கி வைத்திருக்கிறார்கள்?")["understood"]["intent"] == "dues"
+    assert _ask(admin, "baaki evlo")["understood"]["intent"] == "dues"
+    assert _ask(admin, "பில் எப்படி போடுவது")["understood"]["intent"] == "guide"
+    # bills by number, pages, guidance, the page on screen
+    d = _ask(admin, "open bill 1")
+    assert d["understood"]["intent"] == "doc" and d["reply"]["navigate"] == f"#/invoices/{inv['id']}"
+    assert _ask(admin, "show unpaid bills")["reply"]["navigate"] == "#/invoices?status=due"
+    assert _ask(admin, "how do I make a bill?")["reply"]["cards"][0]["type"] == "steps"
+    d = _ask(admin, "is this bill paid?", page=f"#/invoices/{inv['id']}")
+    assert d["understood"]["intent"] == "doc" and inv["number"] in d["reply"]["say"]
+    # it never changes anything
+    assert admin.ok("get", f"/api/invoices/{inv['id']}")["invoice"]["balance"] == balance
+
+
+def test_ai_assistant_staff_scope_and_learning(admin, app):
+    ids = set_prices(admin)
+    cust = new_customer(admin, phone="9876500042")
+    est = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [{"product_id": ids["teak"], "qty": 1, "length": 6, "width": 6, "thickness": 4}]})["estimate"]
+    admin.ok("post", f"/api/estimates/{est['id']}/convert", {})
+    emp = make_employee(admin, app, "aiemp")
+    d = _ask(emp, "sales this month")  # staff without the reports permission: only their own figures
+    assert "Your sales" in d["reply"]["say"] and "₹0" in d["reply"]["say"]
+    assert "Only the admin" in _ask(emp, "open price list")["reply"]["say"]
+    assert emp.req("post", "/api/agent/ask", {"text": ""}).status_code == 400
+    # not understood -> taught once -> understood by everyone
+    q = "kuppusamy evlo tharanum"
+    d = _ask(admin, q)
+    assert d["understood"]["intent"] is None and any(s.get("teach") == "dues" for s in d["reply"]["suggestions"])
+    assert admin.ok("post", "/api/agent/teach", {"text": q, "intent": "dues"})["learned"] is True
+    assert _ask(emp, q)["understood"]["intent"] == "dues"
+    assert admin.req("post", "/api/agent/teach", {"text": q, "intent": "delete_all"}).status_code == 400
+    ins = emp.ok("get", "/api/agent/insights")
+    assert ins["items"] and ins["items"][0]["ask"]

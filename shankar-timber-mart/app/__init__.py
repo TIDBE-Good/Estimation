@@ -1,4 +1,5 @@
 """Shankar Timber Mart — Estimation, Sales, Billing & Business Management."""
+import gzip
 import logging
 import os
 import secrets
@@ -55,7 +56,7 @@ def migrate(conn):
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_products_model_no ON products(model_no COLLATE NOCASE) "
                  "WHERE model_no IS NOT NULL AND model_no <> ''")
     cols = {r[1] for r in conn.execute("PRAGMA table_info(customers)")}
-    for col in ("req_product_type", "req_product", "req_size", "req_colour"):
+    for col in ("req_product_type", "req_product", "req_size", "req_colour", "req_items"):
         if col not in cols:
             conn.execute(f"ALTER TABLE customers ADD COLUMN {col} TEXT")
 
@@ -135,12 +136,14 @@ def create_app(test_config=None):
         except Exception as exc:  # never block start-up on a backup problem
             log.warning("Automatic backup failed: %s", exc)
 
-    from . import admin, api_core, auth, customers, documents, reports
+    from . import admin, agent, api_core, auth, customers, documents, reports, voice
     app.register_blueprint(auth.bp)
     app.register_blueprint(api_core.bp)
     app.register_blueprint(customers.bp)
     app.register_blueprint(documents.bp)
     app.register_blueprint(reports.bp)
+    app.register_blueprint(voice.bp)
+    app.register_blueprint(agent.bp)
     app.register_blueprint(admin.bp)
     app.before_request(auth.guard_api)
     app.teardown_appcontext(close_db)
@@ -178,6 +181,35 @@ def create_app(test_config=None):
             "connect-src 'self'; frame-src 'self' blob:; object-src 'self'; base-uri 'self'; form-action 'self'")
         if request.path.startswith("/api/"):
             resp.headers.setdefault("Cache-Control", "no-store")
+        return _compress(resp)
+
+    # ---- gzip: the app's code, styles and data are ~4x smaller over Wi-Fi / mobile data (phones all accept it)
+    gz_cache = {}  # (path, etag) -> compressed bytes, for the app's own files
+
+    def _compress(resp):
+        mt = resp.mimetype or ""
+        if (resp.status_code != 200 or "Content-Encoding" in resp.headers
+                or "gzip" not in request.headers.get("Accept-Encoding", "").lower()
+                or not (mt.startswith("text/") or mt in ("application/javascript", "application/json",
+                                                         "image/svg+xml", "application/manifest+json"))):
+            return resp
+        resp.direct_passthrough = False  # files are streamed by default; read them to compress
+        etag = resp.headers.get("ETag")
+        key = (request.path, etag) if etag and request.path.startswith("/static/") else None
+        body = gz_cache.get(key) if key else None
+        if body is None:
+            data = resp.get_data()
+            if len(data) < 1024:
+                return resp
+            body = gzip.compress(data, compresslevel=6)
+            if key:
+                if len(gz_cache) > 500:
+                    gz_cache.clear()
+                gz_cache[key] = body
+        resp.set_data(body)
+        resp.headers["Content-Encoding"] = "gzip"
+        resp.headers["Content-Length"] = str(len(body))
+        resp.vary.add("Accept-Encoding")
         return resp
 
     @app.get("/")

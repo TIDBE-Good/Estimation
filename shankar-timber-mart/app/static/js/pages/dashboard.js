@@ -16,14 +16,15 @@ export async function render(ctx) {
   root.innerHTML = `
     <div class="tiles">
       <a class="tile primary" href="#/estimates/new"><span class="tile-ic">${icon("plus")}</span>${L("newEstimate")}</a>
-      <a class="tile" href="#/customers/new"><span class="tile-ic">${icon("userPlus")}</span>${L("newCustomer")}</a>
-      <a class="tile" href="#/customers"><span class="tile-ic">${icon("search")}</span>${L("findCustomer")}</a>
+      ${isAdmin() ? `<a class="tile" href="#/customers/new"><span class="tile-ic">${icon("userPlus")}</span>${L("newCustomer")}</a>
+      <a class="tile" href="#/customers"><span class="tile-ic">${icon("search")}</span>${L("findCustomer")}</a>` : ""}
       <a class="tile" href="#/estimates"><span class="tile-ic">${icon("file")}</span>${L("estimates")}</a>
       <a class="tile" href="#/invoices"><span class="tile-ic">${icon("receipt")}</span>${L("invoices")}</a>
       <a class="tile" href="#/invoices?status=due"><span class="tile-ic">${icon("wallet")}</span>${L("receivePayment")}</a>
       ${isAdmin() ? `<a class="tile" href="#/admin/prices"><span class="tile-ic">${icon("rupee")}</span>${L("priceList")}</a>` : ""}
-      ${canAll ? `<a class="tile" href="#/reports"><span class="tile-ic">${icon("chart")}</span>${L("reports")}</a>` : ""}
+      <a class="tile" href="#/reports"><span class="tile-ic">${icon("chart")}</span>${L("reports")}</a>
     </div>
+    <div data-ai-brief style="margin-top:16px"></div>
     <div class="section-title"><h2>${canAll ? "Business summary" : "My summary"}</h2></div>
     <div class="card" style="padding:14px 16px">
       <div class="chips" style="margin-bottom:10px" data-quick>
@@ -41,6 +42,7 @@ export async function render(ctx) {
     </div>
     <div data-dash style="margin-top:16px">${loadingHTML(3)}</div>`;
 
+  import("../agent.js").then((m) => m.renderHighlights(root.querySelector("[data-ai-brief]"))).catch(() => {});
   const f = (n) => root.querySelector(`[name=${n}]`);
   const load = async () => {
     const box = root.querySelector("[data-dash]");

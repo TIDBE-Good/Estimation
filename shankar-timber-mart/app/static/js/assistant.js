@@ -7,29 +7,69 @@ import { busy, describeItem, errToast, esc, inr, isAdmin, modal, num, store, toa
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const speechSupported = () => !!SR;
 
-export function startListening({ lang = "en-IN", continuous = true, onText, onEnd, onError }) {
+// Browsers that cannot take a list of expected words say so with "phrases-not-supported"; then we stop sending it.
+let phrasesOff = false;
+
+/**
+ * Listens once. onEnd(finalText, alternatives) — alternatives: up to 5 guesses [{ text, confidence }] for a one-part
+ * answer (best first), so the caller can pick the guess that fits the question.
+ * phrases: words the answer is likely to be (product names, colours…) — helps recognition where supported.
+ * silenceMs: for long answers (an address) keep listening through short pauses; stop after this much silence.
+ */
+export function startListening({ lang = "en-IN", continuous = true, onText, onEnd, onError, phrases = [], silenceMs = 0 }) {
   if (!SR) { onError && onError("Voice input works in Google Chrome or Microsoft Edge. Please type or write instead."); return null; }
-  const rec = new SR();
-  rec.lang = lang; rec.continuous = continuous; rec.interimResults = true; rec.maxAlternatives = 1;
-  let finalText = "";
-  rec.onresult = (e) => {
-    let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const r = e.results[i];
-      if (r.isFinal) finalText += (finalText ? " " : "") + r[0].transcript.trim();
-      else interim += r[0].transcript;
+  let rec = null, finalText = "", parts = [], silence = null, stopped = false;
+  const bump = () => {
+    if (!silenceMs) return;
+    clearTimeout(silence);
+    silence = setTimeout(() => { try { rec.stop(); } catch {} }, silenceMs);
+  };
+  function begin(usePhrases) {
+    rec = new SR();
+    rec.lang = lang; rec.continuous = continuous || silenceMs > 0; rec.interimResults = true; rec.maxAlternatives = 5;
+    if (usePhrases && phrases.length && !phrasesOff && window.SpeechRecognitionPhrase && "phrases" in rec) {
+      try { rec.phrases = [...new Set(phrases.filter(Boolean))].slice(0, 100).map((p) => new window.SpeechRecognitionPhrase(String(p), 3)); }
+      catch { /* not supported here */ }
     }
-    onText && onText(finalText, interim);
-  };
-  rec.onerror = (e) => {
-    const msg = { "not-allowed": "Microphone permission was denied. Allow the microphone in the browser settings.",
-      "no-speech": "Did not hear anything. Tap the mic and speak clearly.", "network": "Voice recognition needs internet in this browser.",
-      "audio-capture": "No microphone found." }[e.error] || "Voice input stopped (" + e.error + ")";
-    onError && onError(msg);
-  };
-  rec.onend = () => onEnd && onEnd(finalText);
-  try { rec.start(); } catch (e) { onError && onError(e.message); return null; }
-  return { stop: () => { try { rec.stop(); } catch {} } };
+    let retried = false;
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) {
+          finalText += (finalText ? " " : "") + r[0].transcript.trim();
+          parts.push(Array.from(r).map((a) => ({ text: String(a.transcript || "").trim(), confidence: Number(a.confidence) || 0 })).filter((a) => a.text));
+        } else interim += r[0].transcript;
+      }
+      bump();
+      onText && onText(finalText, interim);
+    };
+    rec.onerror = (e) => {
+      if (e.error === "phrases-not-supported" && !retried) { // listen again without the word list
+        phrasesOff = true; retried = true;
+        try { rec.onend = null; rec.abort(); } catch {}
+        begin(false);
+        return;
+      }
+      const msg = { "not-allowed": "Microphone permission was denied. Allow the microphone in the browser settings.",
+        "no-speech": "Did not hear anything. Tap the mic and speak clearly.", "network": "Voice recognition needs internet in this browser.",
+        "audio-capture": "No microphone found." }[e.error] || "Voice input stopped (" + e.error + ")";
+      onError && onError(msg);
+    };
+    rec.onend = () => {
+      clearTimeout(silence);
+      if (stopped && !finalText) { onEnd && onEnd("", []); return; }
+      // one part: its guesses; several parts (a long answer): the best guess of each, joined
+      const alts = parts.length === 1 ? parts[0]
+        : parts.length ? [{ text: finalText, confidence: Math.min(...parts.map((p) => p[0]?.confidence || 0)) }] : [];
+      onEnd && onEnd(finalText, alts);
+    };
+    // the silence timer starts only once the person has started speaking (bump() on each result)
+    try { rec.start(); } catch (e) { onError && onError(e.message); rec = null; }
+  }
+  begin(true);
+  if (!rec) return null;
+  return { stop: () => { stopped = true; clearTimeout(silence); try { rec.stop(); } catch {} } };
 }
 
 // ---------------------------------------------------------------- editor bridge
@@ -91,6 +131,8 @@ export function openAssistant(prefill = "") {
     const l = el.querySelector("[data-lang].on")?.dataset.lang || "en-IN";
     rec = startListening({
       lang: l,
+      // product names and model numbers help the engine hear the shop's own words
+      phrases: (store.catalog?.products || []).flatMap((p) => [p.name, p.model_no]),
       onText: (fin, interim) => { ta.value = [baseText, fin, interim].filter(Boolean).join(" "); },
       onEnd: () => { rec = null; micBtn.classList.remove("live"); micBtn.innerHTML = icon("mic"); status.textContent = "Stopped. Check the text, then tap Understand."; if (ta.value.trim()) parse(); },
       onError: (msg) => { status.textContent = msg; toast(msg, "err"); },

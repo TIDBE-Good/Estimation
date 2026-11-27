@@ -2,8 +2,8 @@ import { api, qs } from "../api.js";
 import { icon } from "../icons.js";
 import { L, t } from "../i18n.js";
 import { openVoiceCustomer } from "../voicecustomer.js";
-import { bindRequirementPicker, requirementHTML } from "../reqpicker.js";
-import { badge, busy, can, clearErrors, confirmDialog, debounce, describeItem, digitAttrs, emptyHTML, errorHTML, esc, fdate, fdatetime, field, formData, initials, inr, inr0, isAdmin, loadingHTML, modal, num, pager, setFieldError, showError, store, toast, whatsappLink } from "../ui.js";
+import { bindRequirementPicker, requirementHTML, requirementItems } from "../reqpicker.js";
+import { badge, busy, can, clearErrors, confirmDialog, debounce, describeItem, digitAttrs, emptyHTML, errorHTML, esc, fdate, fdatetime, field, formData, initials, inr, inr0, isAdmin, loadingHTML, modal, num, pager, scrollMode, setFieldError, showError, store, toast, whatsappLink } from "../ui.js";
 
 export async function render(ctx) {
   if (ctx.mode === "form") return renderForm(ctx);
@@ -158,7 +158,7 @@ export function bindCustomerForm(el, { onSave, onCancel, onUseExisting, onSaveOn
     steps.querySelector("[data-save]").hidden = n !== last;
     const saveOnly = steps.querySelector("[data-save-only]"); if (saveOnly) saveOnly.hidden = n !== last;
     const scroller = el.closest(".modal-body");
-    if (scroller) scroller.scrollTop = 0; else if (scroll) steps.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (scroller) scroller.scrollTop = 0; else if (scroll) steps.scrollIntoView({ block: "start", behavior: scrollMode() });
     const first = steps.querySelector(`[data-page="${n}"] .input`);
     if (scroll && first && n < last && window.innerWidth > 640) setTimeout(() => first.focus({ preventScroll: true }), 50);
     if (onPage) onPage(n);
@@ -300,7 +300,7 @@ async function renderForm(ctx) {
     openVoiceCustomer({ initial: typed, onSaved: (saved) => leaveTo(`#/customers/${saved.id}`) });
   });
   form.addEventListener("input", () => (dirty = true));
-  form.addEventListener("click", (e) => { if (e.target.closest(".pick, [data-clear]")) dirty = true; });
+  form.addEventListener("req-change", () => { dirty = true; }); // products added / removed / size or colour changed
   ctx.onLeave(async () => !dirty || !!(await confirmDialog({ title: "Leave without saving?", message: "Your changes will be lost.", ok: "Leave", danger: true })));
   bindCustomerForm(form, {
     onCancel: () => { location.hash = params.id ? `#/customers/${params.id}` : "#/customers"; },
@@ -337,9 +337,9 @@ async function renderView(ctx) {
             <dt>State</dt><dd>${esc(c.state)} (${esc(c.state_code)})</dd>
             ${c.gstin ? `<dt>GSTIN</dt><dd>${esc(c.gstin)}</dd>` : ""}
             ${c.notes ? `<dt>Notes</dt><dd>${esc(c.notes)}</dd>` : ""}
-            ${[["req_product_type", "Product type"], ["req_product", "Product"], ["req_size", "Size"], ["req_colour", "Colour"]].some(([k]) => c[k])
-              ? `<dt>${icon("package")} Requirement</dt><dd>${[["req_product_type", "Type"], ["req_product", "Product"], ["req_size", "Size"], ["req_colour", "Colour"]]
-                .filter(([k]) => c[k]).map(([k, l]) => `<span class="small muted">${l}:</span> ${esc(c[k])}`).join(" · ")}</dd>` : ""}
+            ${requirementItems(c).length ? `<dt>${icon("package")} Asked for</dt><dd><ol class="req-view-list">${requirementItems(c).map((x) =>
+              `<li><b>${esc(x.req_product || x.req_product_type)}</b>${[["req_product_type", "Type"], ["req_size", "Size"], ["req_colour", "Colour"]]
+                .filter(([k]) => x[k] && !(k === "req_product_type" && !x.req_product)).map(([k, l]) => ` · <span class="small muted">${l}:</span> ${esc(x[k])}`).join("")}</li>`).join("")}</ol></dd>` : ""}
           </dl>
         </div>
       </div>

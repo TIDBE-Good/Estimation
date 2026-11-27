@@ -43,8 +43,25 @@ export async function render(ctx) {
       ${field({ name: "bank_account_name", label: "Account name", value: s.bank_account_name })}${field({ name: "bank_account_no", label: "Account number", value: s.bank_account_no })}
       ${field({ name: "bank_ifsc", label: "IFSC", value: s.bank_ifsc })}${field({ name: "upi_id", label: "UPI ID", value: s.upi_id })}
     </div></div>
-    <div class="btn-row end"><button class="btn btn-primary btn-lg" type="submit">${icon("check")} Save settings</button></div></form>`;
+    <div class="btn-row end"><button class="btn btn-primary btn-lg" type="submit">${icon("check")} Save settings</button></div></form>
+    <div class="card" style="margin-top:16px" data-voice-learning>
+      <h3 style="margin-bottom:8px">${icon("mic")} Voice learning <small class="ta muted" lang="ta">குரல் கற்றல்</small></h3>
+      <p class="muted" style="margin:0 0 10px">Every time someone corrects a misheard answer (English or Tamil), the voice assistant remembers it for the whole shop
+        and uses it next time. It also learns your customer names and cities each day.</p>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><b data-learned>…</b>
+        <button type="button" class="btn btn-danger" data-forget>${icon("trash")} Forget everything learned</button></div>
+    </div>`;
   const form = root.querySelector("form");
+  const vbox = root.querySelector("[data-voice-learning]");
+  const showLearned = () => api.get("/api/voice/memory").then((d) => {
+    vbox.querySelector("[data-learned]").textContent = `${d.learned} correction${d.learned === 1 ? "" : "s"} learned · ${d.vocabulary.city.length} cities · ${d.vocabulary.name.length} recent customer names`;
+  }).catch(() => { vbox.querySelector("[data-learned]").textContent = "Could not load"; });
+  showLearned();
+  vbox.querySelector("[data-forget]").addEventListener("click", async (e) => {
+    const { confirmDialog } = await import("../ui.js");
+    if (!(await confirmDialog({ title: "Forget everything learned?", message: "The voice assistant will forget all corrections. Your customers and products are not affected.", ok: "Forget", danger: true }))) return;
+    busy(e.currentTarget, async () => { const r = await api.del("/api/voice/memory"); toast(`Forgot ${r.forgotten} corrections`, "ok"); showLearned(); });
+  });
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     busy(form.querySelector("[type=submit]"), async () => {

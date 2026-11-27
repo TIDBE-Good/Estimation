@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS customers (
     req_product      TEXT,
     req_size         TEXT,
     req_colour       TEXT,
+    req_items        TEXT,                                -- every product asked for: JSON list (req_* = the first)
     created_by       INTEGER REFERENCES users(id),
     created_at       TEXT NOT NULL,
     updated_by       INTEGER REFERENCES users(id),
@@ -280,6 +281,20 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_audit_created ON audit_log(created_at);
+
+-- Voice learning: what the speech engine heard → what the person meant (learned from corrections, shop-wide)
+CREATE TABLE IF NOT EXISTS voice_memory (
+    id         INTEGER PRIMARY KEY,
+    kind       TEXT NOT NULL,                 -- which answer: name, city, req_product, req_colour, ...
+    heard      TEXT NOT NULL,                 -- normalised heard text
+    value      TEXT NOT NULL,                 -- what it really was
+    lang       TEXT,
+    uses       INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (kind, heard)
+);
 
 CREATE TABLE IF NOT EXISTS login_attempts (
     id         INTEGER PRIMARY KEY,

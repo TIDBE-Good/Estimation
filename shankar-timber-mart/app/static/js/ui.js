@@ -102,6 +102,9 @@ export function sectionTabsHTML(active) {
   </nav>`;
 }
 
+/** Phones (and "reduce motion"): jump straight to a place — feels faster and buttons do not move while tapping. */
+export const scrollMode = () => (window.matchMedia?.("(max-width: 640px), (prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
 // ---------------------------------------------------------------- number-only boxes
 /**
  * Keeps only what a number box may hold. kind: "phone" (10-digit mobile, or 11 digits for a landline starting 0),
@@ -154,7 +157,7 @@ export function setFieldError(root, name, msg) {
   e.textContent = msg; e.hidden = false;
   const inp = f.querySelector(".input");
   if (inp) { inp.classList.add("invalid"); inp.focus({ preventScroll: false }); }
-  f.scrollIntoView({ block: "center", behavior: "smooth" });
+  f.scrollIntoView({ block: "center", behavior: scrollMode() });
   return true;
 }
 export function showError(root, err) {

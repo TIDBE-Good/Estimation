@@ -23,6 +23,7 @@ export async function render(ctx) {
   const cat = await loadCatalog().catch(() => ({ products: [] }));
   let current = query.r || "sales";
   root.innerHTML = `
+    ${meta.can_view_all ? "" : `<div class="info-box" style="margin-bottom:12px">${icon("user")}<span>These reports show <b>your own</b> estimates, bills and payments.</span></div>`}
     <div class="pill-tabs" data-tabs>${meta.reports.map((r) => `<button class="chip ${r.name === current ? "on" : ""}" data-r="${r.name}">${esc(r.title)}</button>`).join("")}</div>
     <div class="card" style="padding:14px 16px">
       <div class="filters" style="margin:0">

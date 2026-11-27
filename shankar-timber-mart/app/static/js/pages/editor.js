@@ -4,7 +4,7 @@ import { icon } from "../icons.js";
 import { L, t } from "../i18n.js";
 import { loadCatalog } from "../app.js";
 import { openAssistant, registerEditor, takePending } from "../assistant.js";
-import { busy, can, confirmDialog, debounce, describeItem, emptyHTML, esc, field, initials, inr, isAdmin, modal, num, rateUnit, setFieldError, clearErrors, showError, store, today, toast, uid, addDays } from "../ui.js";
+import { busy, can, scrollMode, confirmDialog, debounce, describeItem, emptyHTML, esc, field, initials, inr, isAdmin, modal, num, rateUnit, setFieldError, clearErrors, showError, store, today, toast, uid, addDays } from "../ui.js";
 import { openConvertDialog, taxTableHTML, totalsHTML } from "./docs_common.js";
 import { openCustomerModal } from "./customers.js";
 
@@ -53,6 +53,7 @@ export async function render(ctx) {
     </div>
     <section data-s="1"></section><section data-s="2"></section><section data-s="3"></section>
     <div class="sticky-bar"><div class="total" data-total></div><div class="btn-row" data-nav></div></div>`;
+  if (!root.isConnected) return; // the person already moved to another page while this one was loading
   document.body.classList.add("has-sticky");
   ctx.setActions(`<button class="btn" data-voice>${icon("mic")} <span class="desktop-only">${t("assistant")}</span></button>`).querySelector("[data-voice]").addEventListener("click", () => openAssistant());
 
@@ -78,7 +79,7 @@ export async function render(ctx) {
     if (step === 2) drawItems();
     if (step === 3) drawReview();
     drawBar();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: scrollMode() });
   }
 
   // ------------------------------------------------------------ sticky bar
@@ -174,7 +175,7 @@ export async function render(ctx) {
       box.querySelector("[data-ps]").value = "";
       box.querySelectorAll("[data-cat]").forEach((x) => x.classList.toggle("on", Number(x.dataset.cat) === st.category));
       drawProducts();
-      if (st.category) box.querySelector("[data-plist]").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (st.category) box.querySelector("[data-plist]").scrollIntoView({ behavior: scrollMode(), block: "nearest" });
     }));
     box.querySelector("[data-ps]").addEventListener("input", debounce((e) => { st.search = e.target.value; drawProducts(); }, 150));
     box.querySelectorAll(".chips [data-prod]").forEach((b) => b.addEventListener("click", () => openItemSheet({ product_id: Number(b.dataset.prod) })));

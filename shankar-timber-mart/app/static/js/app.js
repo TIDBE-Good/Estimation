@@ -6,6 +6,9 @@ import { can, closeAllModals, errorHTML, esc, field, formData, isAdmin, loadingH
 import { initAssistant } from "./assistant.js";
 import { initInputHelper } from "./inputhelper.js";
 
+// the AI assistant's top-bar symbol (the assistant itself loads on first tap)
+const AI_ICON = `<svg class="ai-ic" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="7" height="11" rx="3.5"></rect><path d="M3.5 11a6 6 0 0 0 12 0"></path><path d="M9.5 17v4"></path><path d="M19 1.8l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9z" fill="currentColor" stroke-width="1"></path></svg>`;
+
 // ---------------------------------------------------------------- theme
 const mq = window.matchMedia("(prefers-color-scheme: dark)");
 export function applyTheme(pref) {
@@ -48,7 +51,7 @@ const ROUTES = [
   ["/invoices", "invoices", () => import("./pages/invoices.js")],
   ["/invoices/:id", "invoices", () => import("./pages/invoices.js"), "view"],
   ["/payments", "payments", () => import("./pages/payments.js")],
-  ["/reports", "reports", () => import("./pages/reports.js"), null, "perm_view_reports"],
+  ["/reports", "reports", () => import("./pages/reports.js")], // staff see their own figures unless allowed all
   ["/profile", "profile", () => import("./pages/profile.js")],
   ["/admin/products", "products", () => import("./pages/admin_products.js"), null, "admin"],
   ["/admin/products/:id", "products", () => import("./pages/admin_products.js"), "form", "admin"],
@@ -77,6 +80,7 @@ function match(path) {
 }
 
 let current = { leave: null };
+let routeGen = 0; // the latest page visit; an older one that finishes late must not draw over it
 export function navigate(hash) { if (location.hash === hash) route(); else location.hash = hash; }
 
 let lastHash = location.hash;
@@ -95,7 +99,12 @@ async function route() {
   const [path, qstr] = raw.split("?");
   const query = Object.fromEntries(new URLSearchParams(qstr || ""));
   const m = match(path || "/");
-  const root = document.getElementById("page");
+  // each visit draws into its own fresh box: if an earlier page finishes loading late (quick taps, slow network),
+  // it draws into a box that is no longer on screen instead of over the page now showing
+  const gen = ++routeGen;
+  const root = document.createElement("div");
+  root.className = "page-view";
+  document.getElementById("page").replaceChildren(root);
   const titleEl = document.getElementById("page-title");
   const actionsEl = document.getElementById("page-actions");
   actionsEl.innerHTML = "";
@@ -108,15 +117,19 @@ async function route() {
   window.scrollTo(0, 0);
   const ctx = {
     root, params: m.params, query, mode: m.mode,
-    setTitle: (s) => { titleEl.textContent = s; document.title = `${s} · Shankar Timber Mart`; },
-    setActions: (html) => { actionsEl.innerHTML = html; return actionsEl; },
-    onLeave: (fn) => { current.leave = fn; },
+    setTitle: (s) => { if (gen !== routeGen) return; titleEl.textContent = s; document.title = `${s} · Shankar Timber Mart`; },
+    setActions: (html) => {
+      if (gen !== routeGen) { const off = document.createElement("div"); off.innerHTML = html; return off; } // a late page: keep it off screen
+      actionsEl.innerHTML = html; return actionsEl;
+    },
+    onLeave: (fn) => { if (gen === routeGen) current.leave = fn; },
   };
   ctx.setTitle(t(m.nav));
   try {
     const mod = await m.loader();
     await mod.render(ctx);
   } catch (e) {
+    if (gen !== routeGen) return; // the person has already moved on
     console.error(e);
     root.innerHTML = errorHTML(e);
   }
@@ -140,7 +153,7 @@ function shell() {
         ${navLink("/estimates", "estimates", "file", "estimates")}
         ${navLink("/invoices", "invoices", "receipt", "invoices")}
         ${navLink("/payments", "payments", "wallet", "payments")}
-        ${can("perm_view_reports") ? navLink("/reports", "reports", "chart", "reports") : ""}
+        ${navLink("/reports", "reports", "chart", "reports")}
         ${admin ? `<div class="nav-group">${t("admin")}</div>
         ${navLink("/customers", "customers", "users", "customers")}
         ${navLink("/admin/prices", "priceList", "rupee", "priceList")}
@@ -164,6 +177,7 @@ function shell() {
         <img class="mobile-brand" src="/api/logo" alt="">
         <div class="title"><h1 id="page-title"></h1></div>
         <div id="page-actions" class="btn-row"></div>
+        <button class="btn btn-icon ai-btn" data-ai title="AI assistant — ask anything by voice" aria-label="AI voice assistant">${AI_ICON}</button>
         <button class="btn btn-ghost btn-icon" data-lang-toggle title="English / தமிழ் labels" aria-label="Toggle Tamil labels">${icon("languages")}</button>
         <button class="btn btn-ghost btn-icon" data-theme-toggle></button>
       </header>
@@ -191,6 +205,7 @@ function shell() {
     showLogin();
   });
   document.querySelector("[data-theme-toggle]").addEventListener("click", toggleTheme);
+  document.querySelector("[data-ai]").addEventListener("click", () => import("./agent.js").then((m) => m.openAgent()).catch((e) => toast(e.message, "err")));
   document.querySelector("[data-lang-toggle]").addEventListener("click", () => {
     const next = document.body.classList.contains("lang-en") ? "both" : "en";
     setLang(next);
@@ -248,7 +263,13 @@ async function showLogin(message) {
       } catch (err) { showError(form, err); }
     });
   });
-  setTimeout(() => form.querySelector("[name=username]").focus(), 50);
+  // Put the cursor in Username only if the person has not started on the form yet (on a slow phone this can run
+  // late, and it used to pull the cursor away mid-password); phones get no automatic keyboard at all.
+  setTimeout(() => {
+    const u = form.querySelector("[name=username]");
+    const idle = !document.activeElement || document.activeElement === document.body;
+    if (window.innerWidth > 640 && idle && !u.value) u.focus();
+  }, 50);
 }
 
 async function loadMeta() {
@@ -270,6 +291,18 @@ async function startApp(user) {
   shell();
   initAssistant();
   route();
+  warmUp();
+}
+
+/** When the phone is idle after the first page, fetch the daily pages' code in the background so tapping them
+ *  later opens at once (one at a time, so it never competes with what the person is doing). */
+function warmUp() {
+  const next = [() => import("./estimateportal.js"), () => import("./pages/editor.js"), () => import("./pages/estimates.js"),
+    () => import("./pages/invoices.js"), () => import("./pages/payments.js"), () => import("./pages/reports.js"),
+    () => import("./pages/dashboard.js"), () => import("./agent.js")];
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1200));
+  const step = () => { const load = next.shift(); if (load) load().catch(() => {}).finally(() => idle(step, { timeout: 4000 })); };
+  idle(step, { timeout: 4000 });
 }
 
 // ---------------------------------------------------------------- boot

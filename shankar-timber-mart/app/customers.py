@@ -1,4 +1,5 @@
 """Customer management."""
+import json
 import re
 
 from flask import Blueprint, g, jsonify, request
@@ -13,11 +14,55 @@ from .util import (ApiError, clean_text, normalize_email, normalize_gstin, norma
 bp = Blueprint("customers", __name__, url_prefix="/api/customers")
 
 FIELDS = ["name", "phone", "whatsapp", "email", "address", "delivery_address", "city", "state", "state_code",
-          "pincode", "gstin", "notes", "req_product_type", "req_product", "req_size", "req_colour"]
+          "pincode", "gstin", "notes", "req_product_type", "req_product", "req_size", "req_colour", "req_items"]
 
 # What the customer is looking for (asked at the end of "New customer by voice"; all optional)
 REQUIREMENT_FIELDS = {"req_product_type": ("Product type", 80), "req_product": ("Product name", 120),
                       "req_size": ("Size", 60), "req_colour": ("Colour", 60)}
+MAX_REQ_ITEMS = 30
+
+
+def clean_requirements(data, existing=None):
+    """Every product the customer asked for, as a list of {req_product_type, req_product, req_size, req_colour}.
+    Takes req_items (a list, or its JSON text); older clients that send only the single req_* fields still work."""
+    # the single fields are always checked (e.g. too long), even when the list is what gets saved
+    single = ({k: clean_text(data.get(k), k, max_len=ml, label=lb) for k, (lb, ml) in REQUIREMENT_FIELDS.items()}
+              if any(k in data for k in REQUIREMENT_FIELDS) else None)
+    raw = data.get("req_items")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise ApiError("The products asked for are not valid", field="req_items")
+    if raw in (None, "", []):
+        raw = [data] if (data.get("req_product") or data.get("req_product_type")) else []
+    if not isinstance(raw, list):
+        raise ApiError("The products asked for are not valid", field="req_items")
+    if len(raw) > MAX_REQ_ITEMS:
+        raise ApiError(f"Too many products (max {MAX_REQ_ITEMS})", field="req_items")
+    items = []
+    for it in raw:
+        if not isinstance(it, dict):
+            raise ApiError("The products asked for are not valid", field="req_items")
+        one = {k: clean_text(it.get(k), k, max_len=max_len, label=label) for k, (label, max_len) in REQUIREMENT_FIELDS.items()}
+        if one["req_product"] or one["req_product_type"]:
+            items.append(one)
+    # a client that edits only the single req_* fields (and echoes the list back unchanged) changes the first product
+    # Only when the list sent back is exactly the one already saved (an older client that edits just the single
+    # fields and echoes the rest) do the single fields change the first product; a new list always wins.
+    stored = None
+    if existing is not None:
+        try:
+            stored = json.loads(existing["req_items"] or "[]")
+        except (ValueError, TypeError, KeyError, IndexError):
+            stored = None
+    if items and single is not None and data.get("req_items") not in (None, "", []) and stored is not None and items == stored:
+        if single != items[0]:
+            if single["req_product"] or single["req_product_type"]:
+                items[0] = single
+            else:
+                items.pop(0)
+    return items
 
 
 def scope_sql(alias="c"):
@@ -60,8 +105,11 @@ def validate_customer(data, existing=None):
     else:
         out["state"], out["state_code"] = resolve_state(data.get("state") or "Tamil Nadu", data.get("state_code"))
     out["notes"] = clean_text(data.get("notes"), "notes", max_len=500)
-    for key, (label, max_len) in REQUIREMENT_FIELDS.items():
-        out[key] = clean_text(data.get(key), key, max_len=max_len, label=label)
+    items = clean_requirements(data, existing)
+    first = items[0] if items else {}
+    for key in REQUIREMENT_FIELDS:
+        out[key] = first.get(key, "")  # the single fields always mirror the first product
+    out["req_items"] = json.dumps(items, ensure_ascii=False) if items else ""
     return out
 
 
