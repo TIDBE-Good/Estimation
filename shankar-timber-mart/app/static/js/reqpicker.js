@@ -172,6 +172,31 @@ export function chooseColour(d) {
   });
 }
 
+/** "Another product?" pop-up after a product's size and colour. Resolves "yes", "no", or undefined when closed. */
+export function askAnother(x, count) {
+  return new Promise((resolve) => {
+    const p = productOf(x.req_product);
+    const cats = catalog().categories;
+    const art = p ? productArt(p, cats.find((c) => c.id === p.category_id)) : categoryArt(categoryOf(x.req_product_type) || { name: x.req_product_type });
+    const m = modal({
+      title: `${icon("check")} Product added <small class="ta" lang="ta" style="display:inline">சேர்க்கப்பட்டது</small>`, size: "narrow",
+      body: `<div class="req-chosen req-added">
+          <div class="req-chosen-img">${art}</div>
+          <div class="req-chosen-info">
+            <div class="req-chosen-name"><span class="req-item-no">${count}</span>${esc(x.req_product || x.req_product_type)}</div>
+            <div class="req-chosen-row"><span class="muted">Size</span><b>${esc(x.req_size || "—")}</b><span></span></div>
+            <div class="req-chosen-row"><span class="muted">Colour</span><b class="req-colour-val">${colourBg(x.req_colour) ? `<span class="req-dot" style="background:${esc(colourBg(x.req_colour))}"></span>` : ""}${esc(x.req_colour || "—")}</b><span></span></div>
+          </div></div>
+        <h3 class="req-another-q">Does the customer need another product?</h3>
+        <div class="ta muted" lang="ta">வேறு பொருள் வேண்டுமா?</div>`,
+      foot: `<button class="btn btn-lg" data-no>${icon("x")} No, that's all</button><button class="btn btn-primary btn-lg" data-yes autofocus>${icon("plus")} Yes, add another</button>`,
+      onClose: (r) => resolve(r),
+    });
+    m.el.querySelector("[data-yes]").addEventListener("click", () => m.close("yes"));
+    m.el.querySelector("[data-no]").addEventListener("click", () => m.close("no"));
+  });
+}
+
 // ---------------------------------------------------------------- the form's requirement page (several products)
 const KEYS = ["req_product_type", "req_product", "req_size", "req_colour"];
 let nextReqId = 1;
@@ -265,14 +290,42 @@ export function bindRequirementPicker(root) {
     if (scrollTo) view.querySelector(scrollTo)?.scrollIntoView({ block: "start", behavior: scrollMode() });
   }
 
-  /** A new product: its size, then its colour. Closing the size pop-up (✕) does not add it. */
-  /** Adds a product to the list (its size and colour are chosen on its card). */
+  /** Adds a product to the list, then asks its size, its colour and "another product?" in pop-ups. */
   function addProduct(name) {
     const p = productOf(name);
     const cat = p ? catalog().categories.find((c) => c.id === p.category_id) : null;
-    items.push(withId({ req_product_type: cat?.name || type, req_product: name, req_size: "", req_colour: "" }));
+    const x = withId({ req_product_type: cat?.name || type, req_product: name, req_size: "", req_colour: "" });
+    items.push(x);
     write();
     render();
+    askDetails(x);
+  }
+  let asking = false;
+  /** Size pop-up → colour pop-up → "Another product?" pop-up. ✕ on a pop-up stops there (the card's buttons still work). */
+  async function askDetails(x) {
+    if (asking) return;
+    asking = true;
+    try {
+      if (sizeChoices(x).length) {
+        const size = await chooseSize(x);
+        if (size === undefined) return;
+        x.req_size = size; write(); render();
+      }
+      const colour = await chooseColour(x);
+      if (colour === undefined) return;
+      x.req_colour = colour; write(); render();
+      const more = await askAnother(x, items.length);
+      if (more === "yes") view.querySelector("[data-grid='type']")?.scrollIntoView({ block: "start", behavior: scrollMode() });
+      else if (more === "no") doneChoosing();
+    } finally { asking = false; }
+  }
+  /** "No more products": on to the next page of the form (the estimate), or to its Save button. */
+  function doneChoosing() {
+    const form = box.closest("form") || box.closest(".modal") || document;
+    const next = form.querySelector("[data-next]");
+    if (next && !next.hidden) { next.click(); return; }
+    const save = form.querySelector("[data-save]:not([hidden])");
+    if (save) { save.scrollIntoView({ block: "center", behavior: scrollMode() }); save.focus({ preventScroll: true }); }
   }
   /** A tap on a model picture: tick it (add) — or, if it is already ticked, untick it (remove its last entry). */
   function toggleModel(name) {
@@ -307,9 +360,11 @@ export function bindRequirementPicker(root) {
       if (colour !== undefined) { x.req_colour = colour; write(); render(); }
     } else if (e.target.closest("[data-again]")) { // the same model once more (e.g. in another size)
       const k = items.indexOf(x);
-      items.splice(k + 1, 0, withId({ ...x, _id: "", req_size: "", req_colour: "" }));
+      const copy = withId({ ...x, _id: "", req_size: "", req_colour: "" });
+      items.splice(k + 1, 0, copy);
       write();
       render();
+      askDetails(copy);
     } else if (e.target.closest("[data-remove]")) {
       items = items.filter((it) => it !== x);
       write();

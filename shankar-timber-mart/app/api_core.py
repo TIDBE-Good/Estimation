@@ -64,8 +64,7 @@ def catalog():
     for p in prods:
         p["options"] = json.loads(p.pop("options_json") or "{}")
         p["variants"] = by.get(p["id"], [])
-        if not include_all:
-            p.pop("keywords", None)
+        # keywords stay in: the voice agent uses them to understand the shop's own words ("sunmica" → laminate)
         # is something sellable right now?
         has_v = bool(p["variants"])
         def priced(src):

@@ -771,3 +771,17 @@ button.ai-row-btn:hover { background: var(--surface-2); }
 .wa-way:disabled { opacity: .55; cursor: wait; }
 .wa-help { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--success-soft); line-height: 1.5; }
 .wa-help svg { width: 16px; height: 16px; vertical-align: -3px; }
+
+/* ---------- Fill by voice: tip, answers picked from a sentence, commands hint */
+.vw-tip, .vw-got { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: 12px; margin: 0 0 12px; line-height: 1.45; }
+.vw-tip { background: var(--surface-2); border: 1px dashed var(--border); }
+.vw-tip svg { color: var(--accent); flex: none; width: 18px; height: 18px; margin-top: 1px; }
+.vw-tip .ta { display: block; margin-top: 2px; color: var(--muted); }
+.vw-got { background: var(--success-soft); }
+.vw-got svg { color: var(--success); flex: none; width: 18px; height: 18px; margin-top: 1px; }
+.vw-cmds { margin-top: 2px; opacity: .85; }
+
+/* ---------- "Product added — another product?" pop-up */
+.req-added { margin: 0 0 14px; }
+.req-another-q { margin: 6px 0 2px; font-size: 1.15rem; }
+.modal.narrow .modal-foot .btn-lg { flex: 1; justify-content: center; }

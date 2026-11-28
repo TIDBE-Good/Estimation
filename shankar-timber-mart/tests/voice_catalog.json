@@ -1,0 +1,1959 @@
+{
+ "categories": [
+  {
+   "id": 1,
+   "name": "Timber",
+   "name_ta": "மரம்",
+   "sort_order": 0
+  },
+  {
+   "id": 2,
+   "name": "Plywood & MDF",
+   "name_ta": "ஒட்டுப்பலகை & MDF",
+   "sort_order": 1
+  },
+  {
+   "id": 3,
+   "name": "Doors",
+   "name_ta": "கதவுகள்",
+   "sort_order": 2
+  },
+  {
+   "id": 4,
+   "name": "Windows & Doors (Fenesta)",
+   "name_ta": "ஜன்னல் & கதவுகள்",
+   "sort_order": 3
+  },
+  {
+   "id": 5,
+   "name": "Modular Interiors",
+   "name_ta": "மாடுலர் உள்அலங்காரம்",
+   "sort_order": 4
+  },
+  {
+   "id": 6,
+   "name": "Timber Services",
+   "name_ta": "மர சேவைகள்",
+   "sort_order": 5
+  },
+  {
+   "id": 7,
+   "name": "Charges",
+   "name_ta": "கட்டணங்கள்",
+   "sort_order": 6
+  }
+ ],
+ "products": [
+  {
+   "id": 12,
+   "category_id": 2,
+   "name": "Commercial Plywood",
+   "name_ta": "கமர்ஷியல் பிளைவுட்",
+   "subcategory": "Plywood",
+   "keywords": "commercial ply mr ply",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      8,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "Brand": [
+     "Centuryply",
+     "Greenply",
+     "Other"
+    ],
+    "Grade": [
+     "MR",
+     "BWR"
+    ]
+   },
+   "variants": [
+    {
+     "id": 1,
+     "name": "4 mm"
+    },
+    {
+     "id": 2,
+     "name": "6 mm"
+    },
+    {
+     "id": 3,
+     "name": "9 mm"
+    },
+    {
+     "id": 4,
+     "name": "12 mm"
+    },
+    {
+     "id": 5,
+     "name": "16 mm"
+    },
+    {
+     "id": 6,
+     "name": "18 mm"
+    },
+    {
+     "id": 7,
+     "name": "19 mm"
+    },
+    {
+     "id": 8,
+     "name": "25 mm"
+    }
+   ]
+  },
+  {
+   "id": 1,
+   "category_id": 1,
+   "name": "Mahogany",
+   "name_ta": "மகோகனி",
+   "subcategory": "Hardwood",
+   "keywords": "mahagony mahogani",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 39,
+   "category_id": 5,
+   "name": "Modular Kitchen",
+   "name_ta": "மாடுலர் சமையலறை",
+   "subcategory": "Interiors",
+   "keywords": "kitchen modular kitchen",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Material": [
+     "BWP Plywood",
+     "HDHMR",
+     "MDF"
+    ],
+    "Finish": [
+     "Laminate",
+     "Acrylic",
+     "PU",
+     "Membrane",
+     "Veneer"
+    ],
+    "Hardware": [
+     "Standard",
+     "Premium soft-close"
+    ],
+    "Layout": [
+     "Straight",
+     "L-shape",
+     "U-shape",
+     "Parallel",
+     "Island"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 44,
+   "category_id": 6,
+   "name": "Timber Cutting",
+   "name_ta": "மரம் அறுத்தல்",
+   "subcategory": "Services",
+   "keywords": "cutting sawing cut saw",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 49,
+   "category_id": 7,
+   "name": "Transportation",
+   "name_ta": "போக்குவரத்து",
+   "subcategory": "Charges",
+   "keywords": "transport transportation delivery lorry vehicle freight",
+   "model_no": null,
+   "unit": "trip",
+   "pricing_basis": "unit",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 33,
+   "category_id": 4,
+   "name": "UPVC Window",
+   "name_ta": "UPVC ஜன்னல்",
+   "subcategory": "UPVC",
+   "keywords": "upvc window fenesta",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Glass": [
+     "5 mm clear",
+     "Toughened",
+     "Frosted",
+     "Double glazed (DGU)"
+    ],
+    "Colour": [
+     "White",
+     "Woodgrain",
+     "Black",
+     "Grey"
+    ],
+    "Mesh": [
+     "Without mesh",
+     "With mosquito mesh"
+    ]
+   },
+   "variants": [
+    {
+     "id": 73,
+     "name": "Slider"
+    },
+    {
+     "id": 74,
+     "name": "Casement"
+    },
+    {
+     "id": 75,
+     "name": "Tilt & Turn"
+    },
+    {
+     "id": 76,
+     "name": "Combination"
+    },
+    {
+     "id": 77,
+     "name": "Villa"
+    },
+    {
+     "id": 78,
+     "name": "Bay"
+    },
+    {
+     "id": 79,
+     "name": "Glass to Glass"
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "category_id": 3,
+   "name": "Veneer Door",
+   "name_ta": "வெனீர் கதவு",
+   "subcategory": "Doors",
+   "keywords": "veneer door",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ],
+    "Finish": [
+     "Teak",
+     "Walnut",
+     "Oak",
+     "Natural"
+    ]
+   },
+   "variants": [
+    {
+     "id": 51,
+     "name": "30 mm"
+    },
+    {
+     "id": 52,
+     "name": "32 mm"
+    },
+    {
+     "id": 53,
+     "name": "35 mm"
+    }
+   ]
+  },
+  {
+   "id": 34,
+   "category_id": 4,
+   "name": "Aluminium Window",
+   "name_ta": "அலுமினியம் ஜன்னல்",
+   "subcategory": "Aluminium",
+   "keywords": "aluminium aluminum window louver louvre",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Glass": [
+     "5 mm clear",
+     "Toughened",
+     "Frosted",
+     "Double glazed (DGU)"
+    ],
+    "Colour": [
+     "Black",
+     "Grey",
+     "Bronze",
+     "White",
+     "Woodgrain"
+    ]
+   },
+   "variants": [
+    {
+     "id": 80,
+     "name": "Slider"
+    },
+    {
+     "id": 81,
+     "name": "Casement"
+    },
+    {
+     "id": 82,
+     "name": "Tilt & Turn"
+    },
+    {
+     "id": 83,
+     "name": "Louvers"
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "category_id": 3,
+   "name": "Laminate Door",
+   "name_ta": "லேமினேட் கதவு",
+   "subcategory": "Doors",
+   "keywords": "lam door laminate door laminated",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ],
+    "Finish": [
+     "Matt",
+     "Gloss",
+     "Textured"
+    ]
+   },
+   "variants": [
+    {
+     "id": 54,
+     "name": "30 mm"
+    },
+    {
+     "id": 55,
+     "name": "32 mm"
+    },
+    {
+     "id": 56,
+     "name": "35 mm"
+    }
+   ]
+  },
+  {
+   "id": 50,
+   "category_id": 7,
+   "name": "Loading / Unloading",
+   "name_ta": "ஏற்றுதல் / இறக்குதல்",
+   "subcategory": "Charges",
+   "keywords": "loading unloading load unload coolie",
+   "model_no": null,
+   "unit": "trip",
+   "pricing_basis": "unit",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 2,
+   "category_id": 1,
+   "name": "Malaysian White Sal",
+   "name_ta": "மலேசியன் வெள்ளை சால்",
+   "subcategory": "Hardwood",
+   "keywords": "sal white sal malaysian",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 45,
+   "category_id": 6,
+   "name": "Planing",
+   "name_ta": "இழைத்தல்",
+   "subcategory": "Services",
+   "keywords": "planing planning plane smoothing",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "rft",
+   "options": {
+    "Sides": [
+     "1 side",
+     "2 sides",
+     "4 sides"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 40,
+   "category_id": 5,
+   "name": "Wardrobe",
+   "name_ta": "அலமாரி",
+   "subcategory": "Interiors",
+   "keywords": "wardrobe almirah cupboard",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Material": [
+     "BWP Plywood",
+     "HDHMR",
+     "MDF"
+    ],
+    "Finish": [
+     "Laminate",
+     "Acrylic",
+     "PU",
+     "Membrane",
+     "Veneer"
+    ],
+    "Shutter": [
+     "Hinged",
+     "Sliding"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 13,
+   "category_id": 2,
+   "name": "Waterproof Plywood",
+   "name_ta": "நீர்புகா பிளைவுட்",
+   "subcategory": "Plywood",
+   "keywords": "waterproof water proof bwp marine ply",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      8,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "Brand": [
+     "Centuryply",
+     "Greenply",
+     "Other"
+    ],
+    "Grade": [
+     "BWP (IS 710 Marine)",
+     "BWP (IS 303)"
+    ]
+   },
+   "variants": [
+    {
+     "id": 9,
+     "name": "4 mm"
+    },
+    {
+     "id": 10,
+     "name": "6 mm"
+    },
+    {
+     "id": 11,
+     "name": "9 mm"
+    },
+    {
+     "id": 12,
+     "name": "12 mm"
+    },
+    {
+     "id": 13,
+     "name": "16 mm"
+    },
+    {
+     "id": 14,
+     "name": "18 mm"
+    },
+    {
+     "id": 15,
+     "name": "19 mm"
+    },
+    {
+     "id": 16,
+     "name": "25 mm"
+    }
+   ]
+  },
+  {
+   "id": 46,
+   "category_id": 6,
+   "name": "Door Making",
+   "name_ta": "கதவு செய்தல்",
+   "subcategory": "Services",
+   "keywords": "door making door work",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "unit",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 51,
+   "category_id": 7,
+   "name": "Labour",
+   "name_ta": "கூலி",
+   "subcategory": "Charges",
+   "keywords": "labour labor worker carpenter",
+   "model_no": null,
+   "unit": "day",
+   "pricing_basis": "unit",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 14,
+   "category_id": 2,
+   "name": "PVC Plywood",
+   "name_ta": "PVC பிளைவுட்",
+   "subcategory": "Plywood",
+   "keywords": "pvc board pvc ply foam board",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      8,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "Colour": [
+     "White",
+     "Ivory",
+     "Wood finish"
+    ]
+   },
+   "variants": [
+    {
+     "id": 17,
+     "name": "6 mm"
+    },
+    {
+     "id": 18,
+     "name": "9 mm"
+    },
+    {
+     "id": 19,
+     "name": "12 mm"
+    },
+    {
+     "id": 20,
+     "name": "16 mm"
+    },
+    {
+     "id": 21,
+     "name": "18 mm"
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "category_id": 1,
+   "name": "Red Meranti (Malaysian)",
+   "name_ta": "சிவப்பு மெராண்டி",
+   "subcategory": "Hardwood",
+   "keywords": "meranti red meranti",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 41,
+   "category_id": 5,
+   "name": "TV Unit",
+   "name_ta": "TV யூனிட்",
+   "subcategory": "Interiors",
+   "keywords": "tv unit television unit",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Material": [
+     "BWP Plywood",
+     "HDHMR",
+     "MDF"
+    ],
+    "Finish": [
+     "Laminate",
+     "Acrylic",
+     "PU",
+     "Veneer"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 35,
+   "category_id": 4,
+   "name": "UPVC Door",
+   "name_ta": "UPVC கதவு",
+   "subcategory": "Doors",
+   "keywords": "upvc door sliding door",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Glass": [
+     "Toughened",
+     "Frosted",
+     "Double glazed (DGU)"
+    ],
+    "Colour": [
+     "White",
+     "Woodgrain",
+     "Grey"
+    ]
+   },
+   "variants": [
+    {
+     "id": 84,
+     "name": "Slider"
+    },
+    {
+     "id": 85,
+     "name": "Casement"
+    },
+    {
+     "id": 86,
+     "name": "French"
+    }
+   ]
+  },
+  {
+   "id": 25,
+   "category_id": 3,
+   "name": "Veneer Foil Door",
+   "name_ta": "வெனீர் ஃபாயில் கதவு",
+   "subcategory": "Doors",
+   "keywords": "foil door veneer foil",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ]
+   },
+   "variants": [
+    {
+     "id": 57,
+     "name": "30 mm"
+    },
+    {
+     "id": 58,
+     "name": "32 mm"
+    }
+   ]
+  },
+  {
+   "id": 36,
+   "category_id": 4,
+   "name": "Aluminium Door",
+   "name_ta": "அலுமினியம் கதவு",
+   "subcategory": "Doors",
+   "keywords": "aluminium door aluminum door",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Glass": [
+     "Toughened",
+     "Frosted",
+     "Double glazed (DGU)"
+    ],
+    "Colour": [
+     "Black",
+     "Grey",
+     "Bronze"
+    ]
+   },
+   "variants": [
+    {
+     "id": 87,
+     "name": "Slider"
+    },
+    {
+     "id": 88,
+     "name": "Casement"
+    },
+    {
+     "id": 89,
+     "name": "Folding"
+    }
+   ]
+  },
+  {
+   "id": 47,
+   "category_id": 6,
+   "name": "Door Frame Making",
+   "name_ta": "கதவு சட்டம் செய்தல்",
+   "subcategory": "Services",
+   "keywords": "door frame making chowkat",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "rft",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 52,
+   "category_id": 7,
+   "name": "Installation",
+   "name_ta": "நிறுவுதல்",
+   "subcategory": "Charges",
+   "keywords": "installation install fitting fixing",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "unit",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 26,
+   "category_id": 3,
+   "name": "Membrane Door",
+   "name_ta": "மெம்பிரேன் கதவு",
+   "subcategory": "Doors",
+   "keywords": "membrane door",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ],
+    "Design": [
+     "Panel design",
+     "Groove design",
+     "Custom"
+    ]
+   },
+   "variants": [
+    {
+     "id": 59,
+     "name": "30 mm"
+    },
+    {
+     "id": 60,
+     "name": "32 mm"
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "category_id": 1,
+   "name": "Padauk Wood",
+   "name_ta": "படாக் மரம்",
+   "subcategory": "Hardwood",
+   "keywords": "padauk padouk padak",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 15,
+   "category_id": 2,
+   "name": "Rubberwood Plywood",
+   "name_ta": "ரப்பர்வுட் பிளைவுட்",
+   "subcategory": "Plywood",
+   "keywords": "rubberwood rubber wood board",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      8,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "Type": [
+     "Finger joint",
+     "Full stave"
+    ]
+   },
+   "variants": [
+    {
+     "id": 22,
+     "name": "12 mm"
+    },
+    {
+     "id": 23,
+     "name": "18 mm"
+    },
+    {
+     "id": 24,
+     "name": "25 mm"
+    }
+   ]
+  },
+  {
+   "id": 42,
+   "category_id": 5,
+   "name": "Turnkey Home Interiors",
+   "name_ta": "முழு வீட்டு உள்அலங்காரம்",
+   "subcategory": "Turnkey",
+   "keywords": "turnkey home interior full house",
+   "model_no": null,
+   "unit": "project",
+   "pricing_basis": "unit",
+   "options": {
+    "Scope": [
+     "1 BHK",
+     "2 BHK",
+     "3 BHK",
+     "Villa",
+     "Custom"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 5,
+   "category_id": 1,
+   "name": "Burma Teak",
+   "name_ta": "பர்மா தேக்கு",
+   "subcategory": "Hardwood",
+   "keywords": "teak burma teak thekku",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 16,
+   "category_id": 2,
+   "name": "Flexi Plywood",
+   "name_ta": "ஃப்ளெக்ஸி பிளைவுட்",
+   "subcategory": "Plywood",
+   "keywords": "flexi flexible bending ply",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      8,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "Bend": [
+     "Long grain",
+     "Cross grain"
+    ]
+   },
+   "variants": [
+    {
+     "id": 25,
+     "name": "3 mm"
+    },
+    {
+     "id": 26,
+     "name": "4 mm"
+    },
+    {
+     "id": 27,
+     "name": "5 mm"
+    },
+    {
+     "id": 28,
+     "name": "6 mm"
+    },
+    {
+     "id": 29,
+     "name": "8 mm"
+    }
+   ]
+  },
+  {
+   "id": 37,
+   "category_id": 4,
+   "name": "Hybrid Material Door",
+   "name_ta": "ஹைப்ரிட் கதவு",
+   "subcategory": "Doors",
+   "keywords": "hybrid door",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Finish": [
+     "Wood + Aluminium",
+     "Wood + UPVC"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 53,
+   "category_id": 7,
+   "name": "Other Charges",
+   "name_ta": "இதர கட்டணங்கள்",
+   "subcategory": "Charges",
+   "keywords": "other misc extra",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "unit",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 27,
+   "category_id": 3,
+   "name": "Printed Door",
+   "name_ta": "பிரிண்டட் கதவு",
+   "subcategory": "Doors",
+   "keywords": "printed door digital print",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ]
+   },
+   "variants": [
+    {
+     "id": 61,
+     "name": "30 mm"
+    },
+    {
+     "id": 62,
+     "name": "32 mm"
+    }
+   ]
+  },
+  {
+   "id": 43,
+   "category_id": 5,
+   "name": "Turnkey Office Interiors",
+   "name_ta": "அலுவலக உள்அலங்காரம்",
+   "subcategory": "Turnkey",
+   "keywords": "turnkey office interior",
+   "model_no": null,
+   "unit": "project",
+   "pricing_basis": "unit",
+   "options": {
+    "Scope": [
+     "Cabin",
+     "Workstations",
+     "Full office",
+     "Custom"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 48,
+   "category_id": 6,
+   "name": "Window Frame Making",
+   "name_ta": "ஜன்னல் சட்டம் செய்தல்",
+   "subcategory": "Services",
+   "keywords": "window frame making",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "rft",
+   "options": {},
+   "variants": []
+  },
+  {
+   "id": 6,
+   "category_id": 1,
+   "name": "African Teak",
+   "name_ta": "ஆப்பிரிக்க தேக்கு",
+   "subcategory": "Hardwood",
+   "keywords": "teak african teak thekku",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 38,
+   "category_id": 4,
+   "name": "Engineered Wooden Door",
+   "name_ta": "என்ஜினியர்டு மர கதவு",
+   "subcategory": "Doors",
+   "keywords": "engineered wood door",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "Finish": [
+     "Veneer",
+     "Laminate",
+     "PU paint"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 17,
+   "category_id": 2,
+   "name": "Film Faced Shuttering Plywood",
+   "name_ta": "ஷட்டரிங் பிளைவுட்",
+   "subcategory": "Plywood",
+   "keywords": "shuttering film faced centring",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      8,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "Film": [
+     "Brown film",
+     "Black film"
+    ]
+   },
+   "variants": [
+    {
+     "id": 30,
+     "name": "12 mm"
+    },
+    {
+     "id": 31,
+     "name": "15 mm"
+    },
+    {
+     "id": 32,
+     "name": "18 mm"
+    }
+   ]
+  },
+  {
+   "id": 28,
+   "category_id": 3,
+   "name": "Flush Door",
+   "name_ta": "ஃப்ளஷ் கதவு",
+   "subcategory": "Doors",
+   "keywords": "flush door",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ],
+    "Grade": [
+     "Commercial",
+     "BWP waterproof"
+    ]
+   },
+   "variants": [
+    {
+     "id": 63,
+     "name": "30 mm"
+    },
+    {
+     "id": 64,
+     "name": "32 mm"
+    },
+    {
+     "id": 65,
+     "name": "35 mm"
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "category_id": 1,
+   "name": "Pine Wood",
+   "name_ta": "பைன் மரம்",
+   "subcategory": "Softwood",
+   "keywords": "pine",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 18,
+   "category_id": 2,
+   "name": "Russian Birch Plywood",
+   "name_ta": "ரஷ்யன் பிர்ச் பிளைவுட்",
+   "subcategory": "Plywood",
+   "keywords": "birch russian birch baltic",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      5,
+      5
+     ]
+    ],
+    "Grade": [
+     "B/BB",
+     "BB/CP",
+     "CP/CP"
+    ]
+   },
+   "variants": [
+    {
+     "id": 33,
+     "name": "6 mm"
+    },
+    {
+     "id": 34,
+     "name": "9 mm"
+    },
+    {
+     "id": 35,
+     "name": "12 mm"
+    },
+    {
+     "id": 36,
+     "name": "15 mm"
+    },
+    {
+     "id": 37,
+     "name": "18 mm"
+    }
+   ]
+  },
+  {
+   "id": 29,
+   "category_id": 3,
+   "name": "WPC Door - Plain",
+   "name_ta": "WPC கதவு - பிளைன்",
+   "subcategory": "WPC",
+   "keywords": "wpc door plain bathroom door",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ],
+    "Colour": [
+     "White",
+     "Ivory",
+     "Grey"
+    ]
+   },
+   "variants": [
+    {
+     "id": 66,
+     "name": "30 mm"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "category_id": 1,
+   "name": "Maple Wood",
+   "name_ta": "மேப்பிள் மரம்",
+   "subcategory": "Softwood",
+   "keywords": "maple",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 19,
+   "category_id": 2,
+   "name": "Prelam MDF Board",
+   "name_ta": "பிரீலாம் MDF போர்டு",
+   "subcategory": "MDF",
+   "keywords": "prelam pre laminated mdf",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      8,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "Finish": [
+     "Plain white",
+     "Wood grain",
+     "Solid colour",
+     "Matt",
+     "Gloss"
+    ]
+   },
+   "variants": [
+    {
+     "id": 38,
+     "name": "8 mm"
+    },
+    {
+     "id": 39,
+     "name": "12 mm"
+    },
+    {
+     "id": 40,
+     "name": "18 mm"
+    },
+    {
+     "id": 41,
+     "name": "25 mm"
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "category_id": 3,
+   "name": "WPC Door - UV Printed",
+   "name_ta": "WPC கதவு - UV பிரிண்ட்",
+   "subcategory": "WPC",
+   "keywords": "wpc door uv printed",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ]
+   },
+   "variants": [
+    {
+     "id": 67,
+     "name": "30 mm"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "category_id": 1,
+   "name": "Beech Wood",
+   "name_ta": "பீச் மரம்",
+   "subcategory": "Softwood",
+   "keywords": "beech beach",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 20,
+   "category_id": 2,
+   "name": "Plain MDF Board",
+   "name_ta": "பிளைன் MDF போர்டு",
+   "subcategory": "MDF",
+   "keywords": "plain mdf hdhmr",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      8,
+      4
+     ],
+     [
+      8,
+      3
+     ],
+     [
+      7,
+      4
+     ],
+     [
+      7,
+      3
+     ],
+     [
+      6,
+      4
+     ],
+     [
+      6,
+      3
+     ]
+    ],
+    "Grade": [
+     "Interior",
+     "HDHMR",
+     "Exterior"
+    ]
+   },
+   "variants": [
+    {
+     "id": 42,
+     "name": "2.5 mm"
+    },
+    {
+     "id": 43,
+     "name": "6 mm"
+    },
+    {
+     "id": 44,
+     "name": "9 mm"
+    },
+    {
+     "id": 45,
+     "name": "12 mm"
+    },
+    {
+     "id": 46,
+     "name": "18 mm"
+    },
+    {
+     "id": 47,
+     "name": "25 mm"
+    }
+   ]
+  },
+  {
+   "id": 31,
+   "category_id": 3,
+   "name": "WPC Door - Painted",
+   "name_ta": "WPC கதவு - பெயிண்டட்",
+   "subcategory": "WPC",
+   "keywords": "wpc door painted",
+   "model_no": null,
+   "unit": "nos",
+   "pricing_basis": "sqft",
+   "options": {
+    "sizes": [
+     [
+      7,
+      3
+     ],
+     [
+      7,
+      3.5
+     ],
+     [
+      7,
+      2.5
+     ],
+     [
+      6.75,
+      2.75
+     ],
+     [
+      6.5,
+      3
+     ],
+     [
+      6.5,
+      2.5
+     ]
+    ],
+    "Colour": [
+     "As per shade card"
+    ]
+   },
+   "variants": [
+    {
+     "id": 68,
+     "name": "30 mm"
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "category_id": 2,
+   "name": "Decorative Laminate",
+   "name_ta": "அலங்கார லேமினேட்",
+   "subcategory": "Laminates & Veneers",
+   "keywords": "laminate sunmica mica sheet",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "unit",
+   "options": {
+    "Brand": [
+     "Century Laminates",
+     "Royale Touche",
+     "Merino",
+     "Euro Pratik",
+     "Gloirio",
+     "Other"
+    ],
+    "Finish": [
+     "Matt",
+     "Gloss",
+     "Suede",
+     "Textured"
+    ]
+   },
+   "variants": [
+    {
+     "id": 48,
+     "name": "0.8 mm"
+    },
+    {
+     "id": 49,
+     "name": "1 mm"
+    },
+    {
+     "id": 50,
+     "name": "1.25 mm"
+    }
+   ]
+  },
+  {
+   "id": 32,
+   "category_id": 3,
+   "name": "WPC Door Frame",
+   "name_ta": "WPC கதவு சட்டம்",
+   "subcategory": "WPC",
+   "keywords": "wpc frame door frame chowkat",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "rft",
+   "options": {
+    "Colour": [
+     "White",
+     "Ivory",
+     "Wood finish"
+    ]
+   },
+   "variants": [
+    {
+     "id": 69,
+     "name": "3 x 2 in"
+    },
+    {
+     "id": 70,
+     "name": "4 x 2 in"
+    },
+    {
+     "id": 71,
+     "name": "4 x 2.5 in"
+    },
+    {
+     "id": 72,
+     "name": "5 x 2.5 in"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "category_id": 1,
+   "name": "White Ash Wood",
+   "name_ta": "வெள்ளை ஆஷ் மரம்",
+   "subcategory": "Softwood",
+   "keywords": "ash white ash",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 22,
+   "category_id": 2,
+   "name": "Decorative Veneer",
+   "name_ta": "அலங்கார வெனீர்",
+   "subcategory": "Laminates & Veneers",
+   "keywords": "veneer recon veneer",
+   "model_no": null,
+   "unit": "sheet",
+   "pricing_basis": "unit",
+   "options": {
+    "Brand": [
+     "Ranger",
+     "Prova",
+     "Century",
+     "Other"
+    ],
+    "Type": [
+     "Natural",
+     "Recon",
+     "Smoked"
+    ]
+   },
+   "variants": []
+  },
+  {
+   "id": 11,
+   "category_id": 1,
+   "name": "Oak Wood",
+   "name_ta": "ஓக் மரம்",
+   "subcategory": "Softwood",
+   "keywords": "oak",
+   "model_no": null,
+   "unit": "pcs",
+   "pricing_basis": "cft",
+   "options": {
+    "Grade": [
+     "Premium",
+     "Standard"
+    ],
+    "Treatment": [
+     "Seasoned",
+     "Kiln dried",
+     "Anti-termite treated",
+     "Raw"
+    ]
+   },
+   "variants": []
+  }
+ ]
+}

@@ -10,19 +10,36 @@ export const speechSupported = () => !!SR;
 // Browsers that cannot take a list of expected words say so with "phrases-not-supported"; then we stop sending it.
 let phrasesOff = false;
 
+/** The parts the engine finished, joined. Some phones repeat the whole sentence in each new part
+ *  ("ravi" … "ravi kumar"): a part that begins with what came before replaces it instead of adding to it. */
+function joinFinals(list) {
+  let acc = "";
+  for (const s of list) {
+    if (!s) continue;
+    const a = acc.toLowerCase(), b = s.toLowerCase();
+    if (a && b.startsWith(a)) acc = s;
+    else if (a.endsWith(b)) continue;
+    else acc = acc ? `${acc} ${s}` : s;
+  }
+  return acc;
+}
+
 /**
  * Listens once. onEnd(finalText, alternatives) — alternatives: up to 5 guesses [{ text, confidence }] for a one-part
  * answer (best first), so the caller can pick the guess that fits the question.
  * phrases: words the answer is likely to be (product names, colours…) — helps recognition where supported.
  * silenceMs: for long answers (an address) keep listening through short pauses; stop after this much silence.
+ * doneWhen(text): stop as soon as the answer is complete (e.g. 10 digits of a mobile number heard).
+ * keepAlive: some phones stop listening at the first short pause even when asked to keep listening; with keepAlive
+ * (and silenceMs) listening starts again by itself and the parts are joined, until the pause is really over.
  */
-export function startListening({ lang = "en-IN", continuous = true, onText, onEnd, onError, phrases = [], silenceMs = 0 }) {
+export function startListening({ lang = "en-IN", continuous = true, onText, onEnd, onError, phrases = [], silenceMs = 0, doneWhen = null, keepAlive = false }) {
   if (!SR) { onError && onError("Voice input works in Google Chrome or Microsoft Edge. Please type or write instead."); return null; }
-  let rec = null, finalText = "", parts = [], silence = null, stopped = false;
+  let rec = null, finalText = "", parts = [], silence = null, stopped = false, ownStop = false, again = 0, sawError = false;
   const bump = () => {
     if (!silenceMs) return;
     clearTimeout(silence);
-    silence = setTimeout(() => { try { rec.stop(); } catch {} }, silenceMs);
+    silence = setTimeout(() => { ownStop = true; try { rec.stop(); } catch {} }, silenceMs);
   };
   function begin(usePhrases) {
     rec = new SR();
@@ -32,17 +49,25 @@ export function startListening({ lang = "en-IN", continuous = true, onText, onEn
       catch { /* not supported here */ }
     }
     let retried = false;
+    const earlier = { text: finalText, parts: parts.slice() }; // kept when listening restarts without the word list
     rec.onresult = (e) => {
+      // rebuilt from every finished part each time, so a part the browser sends twice is not counted twice
       let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
+      const done = [];
+      for (let i = 0; i < e.results.length; i++) {
         const r = e.results[i];
-        if (r.isFinal) {
-          finalText += (finalText ? " " : "") + r[0].transcript.trim();
-          parts.push(Array.from(r).map((a) => ({ text: String(a.transcript || "").trim(), confidence: Number(a.confidence) || 0 })).filter((a) => a.text));
-        } else interim += r[0].transcript;
+        if (r.isFinal) done.push(r);
+        else if (i >= e.resultIndex) interim += r[0].transcript;
       }
+      finalText = joinFinals([earlier.text, ...done.map((r) => String(r[0].transcript || "").trim())]);
+      parts = [...earlier.parts, ...done.map((r) => Array.from(r).map((a) => ({ text: String(a.transcript || "").trim(), confidence: Number(a.confidence) || 0 })).filter((a) => a.text))];
       bump();
       onText && onText(finalText, interim);
+      if (doneWhen && finalText && !interim.trim()) {
+        let complete = false;
+        try { complete = doneWhen(finalText); } catch {}
+        if (complete) { clearTimeout(silence); ownStop = true; try { rec.stop(); } catch {} }
+      }
     };
     rec.onerror = (e) => {
       if (e.error === "phrases-not-supported" && !retried) { // listen again without the word list
@@ -51,6 +76,7 @@ export function startListening({ lang = "en-IN", continuous = true, onText, onEn
         begin(false);
         return;
       }
+      sawError = true;
       const msg = { "not-allowed": "Microphone permission was denied. Allow the microphone in the browser settings.",
         "no-speech": "Did not hear anything. Tap the mic and speak clearly.", "network": "Voice recognition needs internet in this browser.",
         "audio-capture": "No microphone found." }[e.error] || "Voice input stopped (" + e.error + ")";
@@ -59,6 +85,14 @@ export function startListening({ lang = "en-IN", continuous = true, onText, onEn
     rec.onend = () => {
       clearTimeout(silence);
       if (stopped && !finalText) { onEnd && onEnd("", []); return; }
+      // the phone ended by itself at a short pause: listen on and join the parts (the silence timer still ends it)
+      let complete = false;
+      if (doneWhen && finalText) { try { complete = doneWhen(finalText); } catch {} }
+      if (keepAlive && silenceMs && !stopped && !ownStop && !sawError && finalText && !complete && again < 4) {
+        again++;
+        begin(usePhrases && !phrasesOff);
+        if (rec) { bump(); return; }
+      }
       // one part: its guesses; several parts (a long answer): the best guess of each, joined
       const alts = parts.length === 1 ? parts[0]
         : parts.length ? [{ text: finalText, confidence: Math.min(...parts.map((p) => p[0]?.confidence || 0)) }] : [];

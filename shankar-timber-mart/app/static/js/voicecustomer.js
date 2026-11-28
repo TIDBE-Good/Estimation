@@ -1,49 +1,30 @@
-// Voice-guided "New customer": asks one question at a time (spoken aloud + on screen), listens to the answer,
-// fills it in and moves on. Ends with a summary: ✓ adds the customer, ✗ cancels. Typing always works too.
+// Voice-guided "New customer" / "New estimate": asks one question at a time (spoken aloud + on screen), listens to the
+// answer, fills it in and moves on. It understands more than the question asked: "Ravi Kumar from Madurai, 98422 12578,
+// needs 10 sheets of 18 mm commercial ply 8 by 4" fills every one of those answers and skips their questions.
+// Commands work at any time: "go back", "repeat", "change the mobile number", "start again", "stop", "help".
+// Ends with a summary (New customer) or the priced estimate (New Estimate). Typing and tapping pictures always work too.
+// The understanding itself is in voicebrain.js (tested on its own: node tests/voice_brain_test.mjs).
 import { api, qs } from "./api.js";
 import { icon } from "./icons.js";
 import { speechSupported, startListening } from "./assistant.js";
 import { confirmDialog, digitAttrs, esc, modal, store, toast } from "./ui.js";
 import { bindCustomSizeEnter, catalog, categoryChoices, categoryOf, colourChoices, customSizeHTML, pickerHTML, priceLabel, productCategories,
-  productChoices, productOf, productsForCustomers, rateOf, readCustomSize, sizeChoices } from "./reqpicker.js";
-import { closestBySound, hasTamil, soundsAlike, toLatin } from "./tamil.js";
+  productChoices, productOf, rateOf, readCustomSize, sizeChoices } from "./reqpicker.js";
+import { hasTamil, soundsAlike, toLatin } from "./tamil.js";
+import * as brain from "./voicebrain.js";
 import { learn, loadMemory, recall, vocabulary } from "./voicelearn.js";
 
 // ---------------------------------------------------------------- spoken-text helpers (exported for reuse/tests)
-const DIGIT_WORDS = {
-  zero: 0, oh: 0, o: 0, one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, tree: 3, four: 4, for: 4, five: 5,
-  six: 6, seven: 7, eight: 8, ate: 8, nine: 9,
-  "பூஜ்ஜியம்": 0, "ஒன்று": 1, "ஒண்ணு": 1, "இரண்டு": 2, "ரெண்டு": 2, "மூன்று": 3, "மூணு": 3, "நான்கு": 4, "நாலு": 4,
-  "ஐந்து": 5, "அஞ்சு": 5, "ஆறு": 6, "ஏழு": 7, "எட்டு": 8, "ஒன்பது": 9, "ஒம்பது": 9, "பூஜ்யம்": 0, "சைபர்": 0, "ஜீரோ": 0,
-};
-const TA_REPEAT = { "டபுள்": "double", "இரட்டை": "double", "டிரிபிள்": "triple", "ட்ரிபிள்": "triple" };
-
-/** "nine eight double four 3 2 1 0 9 9" -> "9844321099" */
-export function spokenDigits(text) {
-  const toks = String(text || "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").split(" ").filter(Boolean);
-  let out = "", rep = 1;
-  for (const t of toks) {
-    if (t === "double" || TA_REPEAT[t] === "double") { rep = 2; continue; }
-    if (t === "triple" || TA_REPEAT[t] === "triple") { rep = 3; continue; }
-    if (/^\d+$/.test(t)) out += t[0].repeat(rep) + t.slice(1);
-    else if (t in DIGIT_WORDS) out += String(DIGIT_WORDS[t]).repeat(rep);
-    else continue;
-    rep = 1;
-  }
-  return out;
-}
-
-function phoneFrom(text) {
-  let d = spokenDigits(text);
-  if (d.length === 12 && d.startsWith("91")) d = d.slice(2);
-  if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
-  if (!/^[6-9]\d{9}$/.test(d)) return { error: d.length ? `I heard ${d.length} digits (${d}). A mobile number has 10 digits` : "I could not hear a number" };
-  return { value: d };
-}
+const DIGIT_WORDS = { zero: 0, oh: 0, o: 0, one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, tree: 3, four: 4, for: 4, five: 5,
+  six: 6, seven: 7, eight: 8, ate: 8, nine: 9 };
+/** "nine eight double four 3 2 1 0 9 9" -> "9844321099" (English or Tamil, "ninety eight" too) */
+export const spokenDigits = (text) => brain.phoneDigits(text);
 
 const clean = (t) => String(t || "").replace(/\s+/g, " ").trim().replace(/[.!?,]+$/, "");
 const title = (t) => t.split(" ").map((w) => (/^[a-z]/i.test(w) ? w[0].toUpperCase() + w.slice(1) : w)).join(" ");
 const strip = (t, re) => clean(clean(t).replace(re, ""));
+/** Tamil script → English letters (kept as it is when there is no Tamil). */
+const latin = (t) => (hasTamil(t) ? toLatin(t) : t);
 
 function emailFrom(text) {
   const e = clean(text).toLowerCase()
@@ -72,11 +53,10 @@ function stateFrom(text) {
 // ---------------------------------------------------------------- requirement helpers (matched against the catalogue)
 const STOP = new Set(["a", "an", "the", "some", "of", "and", "for", "with", "i", "he", "she", "they", "we", "need", "needs", "want", "wants", "wanted", "looking", "like", "please"]);
 const norm = (t) => String(t || "").toLowerCase().replace(/&/g, " ").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
-const stem = (w) => (w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w); // doors -> door, windows -> window
+const stem = (w) => (w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w);
 const words = (t) => norm(t).split(" ").filter((w) => w.length >= 2 && !STOP.has(w)).map(stem);
 const sameWord = (a, b) => a === b || (a.length >= 3 && b.startsWith(a)) || (b.length >= 3 && a.startsWith(b))
-  || ((hasTamil(a) || hasTamil(b)) && soundsAlike(a, b)); // Tamil script ~ English by sound: "பிளைவுட்" ~ plywood (English is spelled already)
-
+  || ((hasTamil(a) || hasTamil(b)) && soundsAlike(a, b));
 /** Best catalogue entry for what was said, or null when nothing (or more than one equally) matches. */
 export function bestMatch(text, items, names, extra = () => []) {
   const said = words(text);
@@ -85,7 +65,7 @@ export function bestMatch(text, items, names, extra = () => []) {
   for (const it of items) {
     const nameSets = names(it).filter(Boolean).map(words).filter((w) => w.length);
     if (!nameSets.length) continue;
-    if (nameSets.some((w) => w.join(" ") === said.join(" "))) return it; // exact name
+    if (nameSets.some((w) => w.join(" ") === said.join(" "))) return it;
     let score = 0;
     for (const w of nameSets) {
       const hit = w.filter((x) => said.some((y) => sameWord(x, y))).length;
@@ -98,134 +78,96 @@ export function bestMatch(text, items, names, extra = () => []) {
   return top > 0 && !tie ? best : null;
 }
 
-const LEAD = /^(((i|he|she|they|we|customer)\s+)?(needs?|wants?|wanted|is looking for|looking for)\s+)?((the|a|an)\s+)?/i;
+const catName = (p) => catalog().categories.find((c) => c.id === p.category_id)?.name || "";
+const sizesFor = (p) => sizeChoices({ req_product: p.name, req_product_type: catName(p) });
+const brainCtx = (extra = {}) => ({ catalog: catalog(), sizesFor, known: { name: vocabulary("name"), city: vocabulary("city") }, ...extra });
+const productsHint = () => catalog().products.flatMap((p) => [p.name, ...String(p.keywords || "").split(/\s+/).filter((w) => w.length > 3)]);
+const listOr = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
+/** Shorter names to say aloud: "Commercial Plywood, Waterproof Plywood" → "Commercial, Waterproof" */
+function shortNames(names) {
+  const toks = names.map((n) => n.split(" "));
+  const last = toks.every((t) => t.length > 1 && t[t.length - 1] === toks[0][toks[0].length - 1]) ? toks[0][toks[0].length - 1] : "";
+  return names.map((n) => (last ? n.slice(0, -last.length).trim() : n));
+}
+const productDetails = (x) => Object.fromEntries(["req_product_type", "req_product", "req_size", "req_colour", "est_variant", "est_qty", "thickness"]
+  .filter((k) => x[k]).map((k) => [k, x[k]]));
 
-function productTypeFrom(text) {
-  const said = strip(strip(text, LEAD), /^(product\s+)?(type|category|kind)\s*(is|:)?\s*/i);
+function productTypeFrom(text, data, o = {}) {
+  const said = clean(text);
   if (!said) return { error: "Please say the type of product" };
-  const categories = productCategories(), products = productsForCustomers(); // not "Charges"
-  const c = bestMatch(said, categories, (x) => [x.name, x.name_ta],
-    (x) => products.filter((p) => p.category_id === x.id).map((p) => p.name));
-  return { value: c ? c.name : title(said) };
-}
-
-function productFrom(text, data) {
-  const said = strip(strip(text, LEAD), /^(product\s*(name)?|item)\s*(is|:)?\s*/i);
-  if (!said) return { error: "Please say the product name" };
-  const all = productsForCustomers(); // not "Charges"
-  const cat = categoryOf(data.req_product_type);
-  const names = (p) => [p.name, p.name_ta, p.model_no];
-  const p = (cat && bestMatch(said, all.filter((x) => x.category_id === cat.id), names, (x) => [x.subcategory]))
-    || bestMatch(said, all, names, (x) => [x.subcategory]);
-  if (!p) return { value: title(said) };
-  const pc = catalog().categories.find((c) => c.id === p.category_id);
-  return { value: p.name, also: pc ? { req_product_type: pc.name } : undefined };
-}
-
-const NUM_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
-  "ஒன்று": 1, "ஒண்ணு": 1, "இரண்டு": 2, "ரெண்டு": 2, "மூன்று": 3, "மூணு": 3, "நான்கு": 4, "நாலு": 4, "ஐந்து": 5, "அஞ்சு": 5, "ஆறு": 6,
-  "ஏழு": 7, "எட்டு": 8, "ஒன்பது": 9, "ஒம்பது": 9, "பத்து": 10, "பதினொன்று": 11, "பன்னிரண்டு": 12 };
-
-/** "eight by four feet" -> "8 x 4 ft", "18 millimetre" -> "18 mm" */
-export function sizeFrom(text) {
-  let t = strip(text, /^((the\s+)?size\s*(is|:)?\s*)/i).toLowerCase().replace(/(உ?க்கு|ஆல்)(?=\s|$)/g, " க்கு ");
-  t = t.split(/\s+/).map((w) => (w in NUM_WORDS ? String(NUM_WORDS[w]) : w)).join(" ");
-  t = t.replace(/(\d)\s*point\s*(\d)/g, "$1.$2")
-    .replace(/(\d)\s*(?:multiplied by|by|into|cross|x|×|\*|க்கு)\s*(?=\d)/g, "$1 x ")
-    .replace(/\b(feet|foot|ft)\b/g, "ft").replace(/அடி/g, "ft").replace(/\b(inches|inch)\b/g, "in").replace(/அங்குலம்/g, "in")
-    .replace(/\b(millimet(er|re)s?)\b/g, "mm").replace(/\b(centimet(er|re)s?)\b/g, "cm")
-    .replace(/(\d)\s*(ft|in|mm|cm)\b/g, "$1 $2").replace(/\s+/g, " ").trim();
-  return t ? { value: t.slice(0, 60) } : { error: "Please say the size, for example 8 by 4 feet" };
-}
-
-const TAMIL_COLOURS = { "வெள்ளை": "White", "கருப்பு": "Black", "கறுப்பு": "Black", "சிவப்பு": "Red", "பச்சை": "Green", "நீலம்": "Blue",
-  "மஞ்சள்": "Yellow", "பழுப்பு": "Brown", "சாம்பல்": "Grey", "ஆரஞ்சு": "Orange", "தேக்கு": "Teak", "இயற்கை": "Natural" };
-function colourFrom(text, data = {}) {
-  const t = strip(text, /^((the\s+)?(colou?r|shade|finish)\s*(is|:)?\s*)/i).split(" ").map((w) => TAMIL_COLOURS[w] || w).join(" ");
-  if (!t) return { error: "Please say the colour" };
-  if (hasTamil(t)) { // "வைட்" → White, "பிரவுன்" → Brown
-    const c = colourChoices(data).map((x) => x.value).find((v) => soundsAlike(v, t) || v.split(" ").some((w) => soundsAlike(w, t)));
-    return { value: c || toLatin(t).slice(0, 60) };
+  const x = brain.parseProductLine(said, brainCtx());
+  if (x.req_product_type) {
+    const { req_product_type, candidates, ...also } = productDetails(x);
+    return { value: req_product_type, also, candidates: x.candidates };
   }
-  return { value: title(t).slice(0, 60) };
+  if (o.typed) return { value: title(latin(said)) }; // typed: whatever the customer asks for
+  return { error: `I could not find “${said}”. Tap a picture, or say ${listOr(productCategories().map((c) => c.name.replace(/\s*\(.*\)$/, "")))}` };
 }
 
-/** Tamil script → English letters (kept as it is when there is no Tamil). */
-const latin = (t) => (hasTamil(t) ? toLatin(t) : t);
+function productFrom(text, data, o = {}) {
+  const said = clean(text);
+  if (!said) return { error: "Please say the product name" };
+  const x = brain.parseProductLine(said, brainCtx({ categoryName: data.req_product_type }));
+  if (x.req_product) { const { req_product, ...also } = productDetails(x); return { value: req_product, also }; }
+  if (o.typed) { // typed or tapped: a product name not in the pictures is kept as written
+    const p = productOf(said);
+    return p ? { value: p.name, also: { req_product_type: catName(p) } } : { value: title(latin(said)) };
+  }
+  const c = x.candidates || [];
+  if (c.length > 1) {
+    const say = shortNames(c).slice(0, 4);
+    return { error: `Which one? ${listOr(c.length > 4 ? [...say, "another one"] : say)}. Tap the picture or say the name`, ask: true, candidates: c };
+  }
+  return { error: `I could not find “${said}” in the price list. Tap the picture, or say the name again` };
+}
+
+/** "eight by four feet" -> "8 x 4 ft" (snapped to a size shown for the product) */
+export const sizeFrom = (text, data = {}) => brain.parseSize(text, { choices: sizeChoices(data) });
+const colourFrom = (text, data = {}) => brain.parseColour(text, { choices: colourChoices(data) });
 
 // ---------------------------------------------------------------- questions
 const SKIP = /^(skip|no|none|nothing|nil|not available|n\/?a|no gst|illa|illai|venam|vendam|இல்லை|வேண்டாம்|next)$/i;
 const KEEP = /^(next|ok|okay|correct|right|yes|fine|சரி)$/i;
 const SAME = /^(same|same as (mobile|phone|billing|above)( number| address)?|same (number|address)|yes|ok|okay|athe|அதே|ஆமா|ஆம்)$/i;
-const BACK = /^(back|go back|previous|பின்னால்)$/i;
 
-// ---- numbers and estimate answers ("ten", "twenty five", "18 mm")
-const NUMBER_WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11,
-  twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30,
-  forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100,
-  "ஒன்று": 1, "ஒண்ணு": 1, "இரண்டு": 2, "ரெண்டு": 2, "மூன்று": 3, "மூணு": 3, "நான்கு": 4, "நாலு": 4, "ஐந்து": 5, "அஞ்சு": 5, "ஆறு": 6,
-  "ஏழு": 7, "எட்டு": 8, "ஒன்பது": 9, "பத்து": 10, "இருபது": 20, "நூறு": 100 };
-/** "10" → 10, "ten" → 10, "twenty five" → 25, "two hundred" → 200, "2.5" → 2.5 (null when no number is heard) */
-export function numberFrom(text) {
-  const t = clean(text).toLowerCase();
-  const m = t.match(/\d+(\.\d+)?/);
-  if (m) return Number(m[0]);
-  let total = 0, cur = 0, any = false;
-  for (const w of t.split(/[\s-]+/)) {
-    if (w in NUMBER_WORDS) { any = true; const v = NUMBER_WORDS[w]; if (v === 100) cur = (cur || 1) * 100; else cur += v; }
-    else if (w === "thousand") { any = true; total += (cur || 1) * 1000; cur = 0; }
-  }
-  return any ? total + cur : null;
-}
+/** "10" → 10, "ten" → 10, "twenty five" → 25, "இருபத்தஞ்சு" → 25 (null when no number is heard) */
+export const numberFrom = (text) => brain.numberFrom(text);
 const variantsOf = (d) => productOf(d.req_product)?.variants || [];
 const variantChoices = (d) => {
   const p = productOf(d.req_product);
   return p ? (p.variants || []).map((v) => ({ value: v.name, label: v.name, price: priceLabel(p, v.id), priceUnset: !rateOf(p, v.id).set })) : [];
 };
-function variantFrom(text, d) {
-  const vs = variantsOf(d);
-  const said = clean(text).toLowerCase().split(/\s+/).map((w) => (w in NUMBER_WORDS ? String(NUMBER_WORDS[w]) : w)).join(" "); // "eighteen mm" → "18 mm"
-  const v = vs.find((x) => x.name.toLowerCase() === said) || bestMatch(said, vs, (x) => [x.name]);
-  return v ? { value: v.name } : { error: "Please tap one of the types shown" };
-}
-function yesNo(text) {
-  const l = clean(text).toLowerCase();
-  // "No" first, anywhere: "okay, that's all" / "no, nothing more" / "that is it" all mean No
-  if (/\b(no|nope|nothing|that'?s all|that is all|that'?s it|that is it|done|finish(ed)?|enough|no more)\b/.test(l) || /இல்லை|வேண்டாம்|போதும்/.test(l)) return { value: "No" };
-  if (/^(yes|yeah|yep|ok|okay|sure|add|another|one more|more)\b/.test(l) || /^(ஆமா|ஆம்|சரி|வேண்டும்)/.test(l)) return { value: "Yes" };
-  return { error: "Please say yes or no" };
-}
-const qtyFrom = (text) => { const n = numberFrom(text); return n > 0 ? { value: String(n) } : { error: "Please say the quantity as a number, for example 10" }; };
+const variantFrom = (text, d) => brain.parseVariant(text, { variants: variantsOf(d) });
+const plural = (u) => (/(s|nos|pcs)$/i.test(u) ? u : `${u}s`); // sheet → sheets
+const qtyFrom = (text) => brain.parseQty(text);
+const yesNo = (text) => brain.parseYesNo(text);
 
 // The questions: the same steps as the manual New Estimate. Every question must be answered (no Skip).
 // when(d): asked only if it applies to the chosen product; estimate: only in New Estimate.
+// listen: how long to keep listening (silenceMs) and when the answer is complete (doneWhen).
 const STEPS = [
-  { key: "name", label: "Name", q: "What is the customer's name?", ta: "வாடிக்கையாளர் பெயர் என்ன?", required: true,
-    parse: (t) => { const v = title(latin(strip(t, /^((the\s+)?(customer|client|his|her|my)\s*)?(name)?\s*(is|:)?\s+/i))); return v.length >= 2 ? { value: v } : { error: "The name is too short" }; } },
-  { key: "phone", label: "Mobile", q: "What is the mobile number?", ta: "கைபேசி எண் என்ன?", required: true, numeric: true, digits: "phone", parse: phoneFrom },
+  { key: "name", label: "Name", q: "What is the customer's name?", ta: "வாடிக்கையாளர் பெயர் என்ன?", required: true, listen: { silenceMs: 1500 }, hints: () => brain.HINT_NAMES,
+    parse: (t, d, o = {}) => brain.parseName(t, { known: vocabulary("name"), typed: o.typed }) },
+  { key: "phone", label: "Mobile", q: "What is the mobile number?", ta: "கைபேசி எண் என்ன?", required: true, numeric: true, digits: "phone",
+    listen: { silenceMs: 2000, keepAlive: true, doneWhen: (t, o) => !!brain.parsePhone(t, o).value },
+    parse: (t, d, o = {}) => brain.parsePhone(t, { partial: o.partial || "" }) },
   { key: "address", label: "Address", section: "Address", q: "What is the address? Say the door number and street.", ta: "முகவரி என்ன? கதவு எண், தெரு சொல்லுங்கள்.", required: true, long: true,
-    parse: (t) => { const v = latin(strip(t, /^(the\s+)?(billing\s+)?address\s*(is|:)?\s+/i)); return v.length >= 3 ? { value: v } : { error: "Please say the address" }; } },
-  { key: "city", label: "City / Town", section: "Address", q: "Which city or town?", ta: "எந்த ஊர்?", required: true,
-    parse: (t) => {
-      const said = strip(t, /^(the\s+)?(city|town)\s*(is|:)?\s+/i);
-      const cities = vocabulary("city"); // the shop's own cities: Tamil by sound ("மதுரை" → Madurai), English as spelled
-      const known = hasTamil(said) ? closestBySound(said, cities) : cities.find((c) => c.toLowerCase() === said.toLowerCase());
-      const v = known || title(latin(said));
-      return v.length >= 2 ? { value: v } : { error: "Please say the city or town" };
-    } },
+    listen: { silenceMs: 2200, keepAlive: true }, parse: (t) => brain.parseAddress(t, { known: vocabulary("city") }) },
+  { key: "city", label: "City / Town", section: "Address", q: "Which city or town?", ta: "எந்த ஊர்?", required: true, hints: () => brain.HINT_PLACES,
+    parse: (t) => brain.parseCity(t, { known: vocabulary("city") }) },
   { key: "req_product_type", label: "Product type", section: "Product", q: "What type of product does the customer need? Tap a picture, or say it.",
-    ta: "என்ன வகை பொருள் வேண்டும்? படத்தைத் தொடுங்கள்.", required: true, picker: "art", choices: categoryChoices, parse: productTypeFrom },
+    ta: "என்ன வகை பொருள் வேண்டும்? படத்தைத் தொடுங்கள்.", required: true, picker: "art", choices: categoryChoices, parse: productTypeFrom, listen: { silenceMs: 1400 } },
   { key: "req_product", label: "Product", section: "Product", multi: true, q: "Which models? Tap every picture the customer wants, then Next. Or say the product name.",
     ta: "எந்த மாடல்கள்? வேண்டிய எல்லா படங்களையும் தொடுங்கள், பிறகு Next.",
-    required: true, picker: "art", choices: productChoices, parse: productFrom },
+    required: true, picker: "art", choices: productChoices, parse: productFrom, listen: { silenceMs: 1200 } },
   { key: "req_size", label: "Size", section: "Product", q: "What size? Tap a size, or say it, for example 8 by 4 feet.", ta: "என்ன அளவு? உதாரணம்: 8 க்கு 4 அடி.",
-    required: true, when: (d) => sizeChoices(d).length > 0, picker: "size", choices: sizeChoices, parse: sizeFrom },
+    required: true, when: (d) => sizeChoices(d).length > 0, picker: "size", choices: sizeChoices, parse: (t, d) => sizeFrom(t, d) },
   { key: "req_colour", label: "Colour", section: "Product", q: "Which colour? Tap a colour, or say it.", ta: "என்ன நிறம்? நிறத்தைத் தொடுங்கள்.",
     required: true, picker: "colour", choices: colourChoices, parse: colourFrom },
   { key: "est_variant", label: "Type / thickness", section: "Estimate", estimate: true, required: true, when: (d) => variantsOf(d).length > 0,
     q: "Which type or thickness? Each one has its own rate.", ta: "எந்த வகை அல்லது தடிமன்?", picker: "plain", choices: variantChoices, parse: variantFrom },
   { key: "est_qty", label: "Quantity", section: "Estimate", estimate: true, required: true, numeric: true,
-    q: (d) => `How many ${productOf(d.req_product)?.unit || "pieces"}? Say the number.`, ta: "எத்தனை வேண்டும்? எண்ணைச் சொல்லுங்கள்.", parse: qtyFrom },
+    q: (d) => `How many ${plural(productOf(d.req_product)?.unit || "piece")}? Say the number.`, ta: "எத்தனை வேண்டும்? எண்ணைச் சொல்லுங்கள்.", parse: qtyFrom },
   { key: "more", label: "Another product?", section: "Product", required: true, picker: "plain",
     q: "Does the customer need another product? Say yes or no.", ta: "வேறு பொருள் வேண்டுமா? ஆமா அல்லது இல்லை என்று சொல்லுங்கள்.",
     choices: () => [{ value: "Yes", label: "Yes — add another product", ta: "ஆமா, இன்னொரு பொருள்" }, { value: "No", label: "No — that's all", ta: "இல்லை, போதும்" }],
@@ -233,6 +175,9 @@ const STEPS = [
 ];
 /** The answers that belong to one product (asked again for each product). */
 const PROD_KEYS = ["req_product_type", "req_product", "req_size", "req_colour", "est_variant", "est_qty"];
+const CUSTOMER_KEYS = ["name", "phone", "address", "city"];
+const HELP = "You can answer, or say: go back, repeat, change the mobile number, change the size, start again, or stop.";
+const HELP_TA = "பதில் சொல்லுங்கள். அல்லது: பின்னால், மறுபடியும், நம்பர் மாத்து, நிறுத்து.";
 
 // ---------------------------------------------------------------- speech output
 let voices = [];
@@ -276,28 +221,54 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
   // keeps typed extras (email…); the products are always asked here, one after another
   Object.entries(initial).forEach(([k, v]) => { if (v != null && v !== "" && typeof v !== "boolean" && !k.startsWith("req_")) data[k] = String(v); });
   const products = []; // finished products: { req_product_type, req_product, req_size, req_colour, est_variant, est_qty }
-  let queue = [];      // models ticked together on the model question, still waiting for their own questions
+  let queue = [];      // products still to ask about: ticked together on the model question, or said in one sentence
   let ticked = [];     // models ticked on the model question being shown
   let tickView = null; // redraws the ticks on that question
   // learning: what the engine heard on this question → compared with the answer finally accepted
   let lastHeard = null; // { step, heard, result, recalled }
   const heardLog = {};   // per question: what the engine heard and what was accepted — a later fix (Back / summary) teaches it
   const LEARNABLE = new Set(["name", "address", "city", "req_product_type", "req_product", "req_size", "req_colour", "est_variant"]);
+  const autoFilled = new Set(); // answers picked out of a longer sentence: their questions are skipped (Back still shows them)
+  let phonePartial = "", partTries = 0; // digits of a mobile number said in two goes
+  let carry = {};               // said before the product was known ("18 mm plywood" → 18 mm once the product is chosen)
+  let nextSay = "";             // said before the next question ("Which plywood? Commercial, Waterproof…")
+  let resume = false;           // after "change the mobile number": back to the first question still open
+  let askedFirst = false;
   const normText = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
   const currentProduct = () => Object.fromEntries(PROD_KEYS.map((k) => [k, data[k] || ""]));
   const hasCurrent = () => !!(data.req_product || data.req_product_type);
   const applies = (s) => (!s.estimate || estimateMode) && (!s.when || s.when(data));
-  const nextIdx = (from) => { for (let k = from + 1; k < STEPS.length; k++) if (applies(STEPS[k])) return k; return -1; };
+  const skipped = (s) => autoFilled.has(s.key) && !!data[s.key] && s.key !== "more";
+  const nextIdx = (from) => { for (let k = from + 1; k < STEPS.length; k++) if (applies(STEPS[k]) && !skipped(STEPS[k])) return k; return -1; };
   const prevIdx = (from) => { for (let k = from - 1; k >= 0; k--) if (applies(STEPS[k])) return k; return 0; };
+  const stepOf = (key) => STEPS.findIndex((x) => x.key === key);
   const qOf = (s) => (typeof s.q === "function" ? s.q(data) : s.q);
   let lang = localStorage.getItem("stm_voice_lang") || "en-IN";
   let talk = localStorage.getItem("stm_voice_talk") !== "0";
   let i = 0, rec = null, closed = false, misses = 0, toSummary = false, handedOff = false, autoMic = speechSupported(), saving = false;
-  let pending = null; // an unclear answer waiting for "yes": { value, also, heard }
+  let pending = null; // an unclear answer waiting for "yes": { value, also }
   // prefilled values count as answered only when they are valid (e.g. 6 typed digits are not a mobile number)
   const answered = new Set(STEPS.filter((s) => s.key !== "state" && !PROD_KEYS.includes(s.key) && s.key !== "more" && initial[s.key]
-    && !s.parse(String(initial[s.key]), data).error).map((s) => s.key));
-  const clearProduct = () => PROD_KEYS.concat("more").forEach((k) => { delete data[k]; answered.delete(k); delete heardLog[k]; });
+    && !s.parse(String(initial[s.key]), data, { typed: true }).error).map((s) => s.key));
+  const clearProduct = () => { carry = {}; PROD_KEYS.concat("more").forEach((k) => { delete data[k]; answered.delete(k); delete heardLog[k]; autoFilled.delete(k); }); };
+  const ta = () => lang === "ta-IN" && !!pickVoice("ta-IN");
+  const qtyText = (v) => { const u = productOf(data.req_product)?.unit || ""; return `${v} ${Number(v) === 1 ? u : plural(u)}`.trim(); };
+
+  /** Puts one product's details in (said in a sentence, or ticked): the questions already answered are skipped. */
+  function applyProduct(x) {
+    if (typeof x === "string") x = { req_product: x };
+    const p = productOf(x.req_product);
+    const det = { ...x };
+    if (p) { det.req_product = p.name; det.req_product_type = catName(p); }
+    for (const k of PROD_KEYS) if (det[k]) { data[k] = String(det[k]); answered.add(k); autoFilled.add(k); }
+    if (!p && det.thickness) carry.thickness = det.thickness;
+    if (p && det.thickness && !data.est_variant) { // "18 mm" said before the product was known
+      const r = brain.parseVariant(det.thickness, { variants: p.variants || [] });
+      if (r.value) { data.est_variant = r.value; answered.add("est_variant"); autoFilled.add("est_variant"); }
+    }
+    if (data.est_variant && !variantsOf(data).some((v) => v.name === data.est_variant)) { delete data.est_variant; answered.delete("est_variant"); autoFilled.delete("est_variant"); }
+    if (!p) { autoFilled.delete("req_product"); if (!x.req_product) delete data.req_product; }
+  }
 
   const m = modal({
     title: `${icon("mic")} ${estimateMode ? "New estimate" : "New customer"} by voice <small class="ta" lang="ta" style="display:inline">குரல் மூலம்</small>`,
@@ -309,7 +280,8 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
   const box = m.el.querySelector("[data-wiz]");
   m.el.querySelector("[data-form]").addEventListener("click", async () => {
     handedOff = true; m.close();
-    const all = [...products, ...(hasCurrent() ? [currentProduct()] : [])];
+    const all = [...products, ...(hasCurrent() ? [currentProduct()] : []), ...queue.map((x) => (typeof x === "string" ? { req_product: x } : x))]
+      .map((x) => Object.fromEntries(PROD_KEYS.map((k) => [k, x[k] || ""])));
     if (onForm) { onForm({ ...data, products: all }); return; }
     data.req_items = JSON.stringify(all.map(({ est_variant, est_qty, ...x }) => x));
     const { openCustomerModal } = await import("./pages/customers.js");
@@ -338,13 +310,13 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     } catch { setTimeout(done, 50); }
   }
   // the Tamil question is spoken only if the device has a Tamil voice
-  const spoken = (s, extra = "") => (lang === "ta-IN" && pickVoice("ta-IN") ? s.ta : qOf(s)) + extra;
+  const spoken = (s, extra = "") => (ta() ? s.ta : qOf(s)) + extra;
 
   // ------------------------------------------------------------ one question
   function show(n, { speak = true, prefix = "" } = {}) {
     stopAll();
-    const sameStep = n === i; // re-drawn (language / Speak), not a new question
-    if (!sameStep) lastHeard = null;
+    const sameStep = n === i; // re-drawn (language / Speak / repeat), not a new question
+    if (!sameStep) { lastHeard = null; phonePartial = ""; partTries = 0; }
     i = n; misses = 0; pending = null;
     const s = STEPS[i];
     const val = data[s.key] ?? "";
@@ -352,6 +324,8 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     const pos = Math.max(0, act.indexOf(s));
     const pct = Math.round((pos / act.length) * 100);
     const choices = s.choices ? s.choices(data) : [];
+    const firstQ = pos === 0 && !Object.keys(data).some((k) => CUSTOMER_KEYS.includes(k) && data[k]);
+    const filled = CUSTOMER_KEYS.filter((k) => k !== s.key && data[k] && autoFilled.has(k));
     box.innerHTML = `
       <div class="small muted" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
         <span>Question ${pos + 1} of ${act.length}${PROD_KEYS.includes(s.key) || s.key === "more" ? ` · <b>Product ${products.length + 1}</b>${s.section === "Estimate" ? " · Estimate" : ""}`
@@ -364,8 +338,13 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       <div style="height:6px;border-radius:6px;background:var(--surface-3);margin:8px 0 16px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--primary)"></div></div>
       <h2 style="margin:0 0 4px">${esc(qOf(s))}</h2>
       <div class="ta muted" lang="ta" style="margin-bottom:14px">${esc(s.ta)}</div>
+      ${firstQ && speechSupported() ? `<div class="vw-tip small">${icon("sparkles")}<span><b>Say it all at once if you like</b> — for example
+        “Ravi Kumar, 98422 12578, Gandhi Road Madurai, 10 sheets 18 mm commercial plywood 8 by 4”. I will fill every answer and ask only what is missing.
+        <span class="ta" lang="ta">எல்லாவற்றையும் ஒரே முறையில் சொல்லலாம்.</span></span></div>` : ""}
+      ${filled.length ? `<div class="vw-got small">${icon("check")}<span>Got from what you said: ${filled.map((k) => `<b>${esc(STEPS[stepOf(k)].label)}</b> ${esc(k === "phone" ? brain.spacedDigits(data[k]) : data[k])}`).join(" · ")}</span></div>` : ""}
       <button class="mic-big" data-mic aria-label="Speak the answer">${icon("mic")}</button>
       <div class="center small muted" data-status role="status">${speechSupported() ? "" : "Voice works in Chrome or Edge — type the answer below."}</div>
+      ${speechSupported() ? `<div class="center tiny muted vw-cmds">Say “go back”, “repeat”, “change the mobile number” or “help” any time</div>` : ""}
       ${lang === "ta-IN" && talk && !pickVoice("ta-IN") ? `<div class="warn-box small" style="margin-top:8px">${icon("info")}<div>This device has no <b>Tamil voice</b>, so questions are read out in English. Your Tamil answers are still understood.
         To hear Tamil: on Android, Settings → Text-to-speech → install Tamil; on Windows, Settings → Time &amp; language → Speech → add Tamil.</div></div>` : ""}
       ${s.picker ? pickerHTML(s.picker, choices, val) : ""}
@@ -388,7 +367,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     box.querySelector("[data-next]").addEventListener("click", () => {
       if (s.multi && ticked.length) { // the first ticked model now, the others after it
         if (ticked.length > 1) lastHeard = null;
-        queue = ticked.slice(1);
+        queue = [...ticked.slice(1).map((name) => ({ req_product: name })), ...queue];
         const first = ticked[0];
         ticked = [];
         return handle(first, true);
@@ -397,8 +376,9 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     });
     if (s.multi) { // several models at once: each tap ticks / unticks; Next goes on with all of them
       if (!sameStep) { // back on this question: the current model and the ones waiting come back ticked
-        ticked = [...new Set([data.req_product, ...queue].filter(Boolean))];
-        queue = [];
+        const waiting = queue.filter((x) => typeof x === "string" || (x.req_product && Object.keys(x).length <= 2)).map((x) => (typeof x === "string" ? x : x.req_product));
+        ticked = [...new Set([data.req_product, ...waiting].filter(Boolean))];
+        queue = queue.filter((x) => !(typeof x === "string" || (x.req_product && Object.keys(x).length <= 2)));
       }
       const showTicks = () => {
         box.querySelectorAll("[data-choice]").forEach((x) => x.setAttribute("aria-pressed", String(ticked.includes(x.dataset.choice))));
@@ -433,7 +413,9 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     box.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => { lang = b.dataset.lang; localStorage.setItem("stm_voice_lang", lang); show(i); }));
     box.querySelector("[data-talk]").addEventListener("click", () => { talk = !talk; localStorage.setItem("stm_voice_talk", talk ? "1" : "0"); show(i, { speak: talk }); });
     if (window.innerWidth > 640 && !speechSupported()) input.focus();
-    if (speak) ask(prefix); else if (autoMic) listen();
+    const which = nextSay;
+    nextSay = "";
+    if (speak) ask(prefix + which, which ? (ta() ? s.ta : "Tap the picture, or say the name.") : ""); else if (autoMic) listen();
   }
 
   const shown = (s) => {
@@ -445,9 +427,12 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
   const setError = (t) => { const el = box.querySelector("[data-err]"); if (el) { el.textContent = t || ""; el.hidden = !t; } };
   const setMic = (on) => { const b = box.querySelector("[data-mic]"); if (b) { b.classList.toggle("live", on); b.innerHTML = icon(on ? "micOff" : "mic"); } };
 
-  function ask(prefix = "") {
+  function ask(prefix = "", instead = "") {
     status(talk ? "Asking…" : "");
-    say(prefix + spoken(STEPS[i]), () => { if (autoMic) listen(); else status("Tap the mic and answer, or type."); });
+    let extra = "";
+    if (!askedFirst && STEPS[i].key === "name" && speechSupported()) extra = ta() ? " எல்லாவற்றையும் ஒரே முறையில் சொல்லலாம்." : " You can also tell me everything at once.";
+    askedFirst = true;
+    say(prefix + (instead || spoken(STEPS[i], extra)), () => { if (autoMic) listen(); else status("Tap the mic and answer, or type."); });
   }
 
   function listen() {
@@ -457,24 +442,27 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     const before = input.value;
     let failed = "";
     const choices = s.choices ? s.choices(data) : [];
+    const opt = s.listen || {};
     rec = startListening({
       lang: s.lang || lang, continuous: false,
-      silenceMs: s.long ? 2000 : 0, // an address: keep listening through short pauses
+      silenceMs: opt.silenceMs || (s.long ? 2000 : 0), // longer answers: keep listening through short pauses
+      doneWhen: opt.doneWhen ? (t) => opt.doneWhen(t, { partial: phonePartial }) : null, keepAlive: !!opt.keepAlive,
       // likely words: the names on screen, the shop's own names / cities, and answers learned for this question
-      phrases: [...choices.map((c) => c.label), ...vocabulary(s.key)].slice(0, 300),
+      phrases: [...choices.map((c) => c.label), ...vocabulary(s.key), ...(s.hints ? s.hints() : []),
+        ...(PROD_KEYS.includes(s.key) ? productsHint() : [])].slice(0, 300),
       onText: (fin, interim) => { if (step === i) input.value = clean([fin, interim].filter(Boolean).join(" ")) || before; },
       onError: (msg) => { failed = msg; },
       onEnd: (fin, alts) => {
         if (closed || step !== i || !rec) return; // stopped on purpose or moved on
         rec = null; setMic(false);
         if (clean(fin)) { misses = 0; handle(fin, false, alts || []); return; }
-        input.value = before;
+        input.value = phonePartial || before;
         if (/denied|not found|internet/i.test(failed)) { autoMic = false; status(failed); toast(failed, "err"); return; }
-        if (++misses < 2) { status("I did not hear anything."); say("Sorry, I did not hear. " + spoken(s), listen); }
+        if (++misses < 2) { status("I did not hear anything."); say((ta() ? "கேட்கவில்லை. " : "Sorry, I did not hear. ") + spoken(s), listen); }
         else status("Tap the mic and answer, or type the answer and press Next.");
       },
     });
-    if (rec) { setMic(true); status("Listening… speak now"); }
+    if (rec) { setMic(true); status(phonePartial ? `${phonePartial} … go on` : "Listening… speak now"); }
   }
 
   // ------------------------------------------------------------ understand an answer
@@ -484,13 +472,12 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     const list = alts.filter((a) => clean(a.text));
     if (list.length < 2) return list[0] || null;
     const choices = s.choices ? s.choices(data) : [];
-    const norm = (x) => clean(x).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
-    const exact = list.find((a) => choices.some((c) => norm(c.label) === norm(a.text) || norm(c.value) === norm(a.text)));
+    const n = (x) => clean(x).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+    const exact = list.find((a) => choices.some((c) => n(c.label) === n(a.text) || n(c.value) === n(a.text)));
     if (exact) return exact;
-    return list.find((a) => !s.parse(clean(a.text), data).error) || list[0];
+    if (brain.detectCommand(list[0].text)) return list[0];
+    return list.find((a) => { const r = s.parse(clean(a.text), data, { partial: phonePartial }); return !r.error && !r.partial; }) || list[0];
   }
-  const YES = /^(yes|yeah|yep|correct|right|ok|okay|sure|fine|ஆமா|ஆம்|சரி|correct\s*(ah|a)?)$/i;
-  const NO = /^(no|nope|wrong|not correct|இல்லை|தப்பு)$/i;
   const LOW = 0.55; // below this the engine itself is unsure
 
   function handle(raw, typed = false, alts = []) {
@@ -508,14 +495,19 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     // answering "did I hear that right?"
     if (pending && !typed) {
       const p = pending; pending = null;
-      if (YES.test(l)) return accept(p.value, p.also);
-      if (NO.test(l)) { status("Please say it again."); return say(lang === "ta-IN" && pickVoice("ta-IN") ? "மீண்டும் சொல்லுங்கள்." : "Please say it again.", listen); }
+      const yn = brain.parseYesNo(t);
+      if (t.split(/\s+/).length <= 3 && yn.value === "Yes") return accept(p.value, p.also);
+      if (t.split(/\s+/).length <= 3 && yn.value === "No") { status("Please say it again."); return say(ta() ? "மீண்டும் சொல்லுங்கள்." : "Please say it again.", listen); }
+      // anything else is a new answer
     }
-    if (!typed && BACK.test(l)) return show(prevIdx(i));
-    if (s.key === "more") { const r = s.parse(t, data); return r.error ? retry(r.error) : accept(r.value); }
+    if (!typed && t) {
+      const cmd = brain.detectCommand(t);
+      if (cmd && !(s.key === "more" && cmd.cmd === "next")) return command(cmd);
+    }
+    if (s.key === "more") return answerMore(t, typed);
     if (s.multi && !typed && ticked.length && t) { // spoken while ticking: add it to the ticks
       const r = s.parse(t, data);
-      if (r.error) return retry(r.error);
+      if (r.error) return retry(r.error, r);
       if (!ticked.includes(r.value)) ticked.push(r.value);
       tickView && tickView();
       return status(`✓ ${ticked.length} chosen: ${ticked.join(", ")} — tap more, or tap Next`);
@@ -526,31 +518,160 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       if (s.required) { return retry(`${s.label} is needed`); }
       return accept(s.skipValue ?? "");
     }
-    const r = s.parse(t, data);
+    // a longer answer can hold other answers too: "Ravi Kumar from Madurai, 98422 12578, needs plywood"
+    if (!typed && takeAll(t)) return;
+    const r = s.parse(t, data, { typed, partial: phonePartial });
     if (lastHeard && lastHeard.step === i && !typed) lastHeard.result = r.error ? null : r.value;
-    if (r.error) return retry(r.error);
-    // the engine was unsure: read it back and wait for "yes" (pictures tapped or typed answers need no check)
-    if (!typed && conf > 0 && conf < LOW && !s.picker) {
+    if (r.partial && !typed) { // the first part of a mobile number: listen for the rest
+      phonePartial = r.partial;
+      const input = box.querySelector("#vw-answer"); if (input) input.value = r.partial;
+      if (autoMic && speechSupported() && partTries < 3) { partTries++; status(`${r.partial} … go on, say the rest`); return listen(); }
+      return retry(r.error);
+    }
+    if (r.error) return retry(r.error, r);
+    phonePartial = "";
+    // the engine was unsure, or the town is new to the shop: read it back and wait for "yes"
+    const unsureTown = s.key === "city" && r.known === false;
+    if (!typed && !s.picker && ((conf > 0 && conf < LOW) || unsureTown)) {
       pending = { value: r.value, also: r.also };
       const input = box.querySelector("#vw-answer"); if (input) input.value = r.value;
       const heard = s.digits === "phone" ? sayDigits(r.value) : r.value;
       status(`I heard “${r.value}”. Say yes, or say it again. You can also correct it and press Next.`);
-      return say(lang === "ta-IN" && pickVoice("ta-IN") ? `${heard}. சரியா? ஆமா என்று சொல்லுங்கள்.` : `I heard ${heard}. Is that right? Say yes, or say it again.`, listen);
+      return say(ta() ? `${heard}. சரியா? ஆமா என்று சொல்லுங்கள்.` : unsureTown ? `${heard}. I don't know that town yet. Is it right? Say yes, or say it again.`
+        : `I heard ${heard}. Is that right? Say yes, or say it again.`, listen);
+    }
+    if (s.key === "req_product_type" && !r.also?.req_product && r.candidates?.length > 1) { // "plywood": ask which one next
+      const names = shortNames(r.candidates).slice(0, 4);
+      nextSay = ta() ? "" : `Which one? ${listOr(r.candidates.length > 4 ? [...names, "another one"] : names)}. `;
     }
     accept(r.value, r.also);
   }
 
-  function retry(msg) {
+  /** Several answers in one sentence → fill them all. Returns true when it took care of the answer. */
+  function takeAll(t) {
+    const s = STEPS[i];
+    if (t.split(/\s+/).length < 3 || !(CUSTOMER_KEYS.includes(s.key) || s.key === "req_product_type" || s.key === "req_product")) return false;
+    const u = brain.understand(t, brainCtx({ step: s.key, categoryName: data.req_product_type }));
+    const mine = CUSTOMER_KEYS.includes(s.key) ? s.key : "products";
+    const others = u.found.filter((k) => k !== mine && !u.guessed.includes(k)); // a guessed name is not taken on another question
+    if (!others.length && !(mine === "products" && u.products.length > 1)) return false;
+    const got = [];
+    for (const k of ["name", "phone", "address", "city", "pincode"]) {
+      if (k === s.key || !u[k] || u.guessed.includes(k)) continue;
+      if (data[k] && !autoFilled.has(k)) continue; // never replace what the person answered
+      data[k] = u[k]; answered.add(k); autoFilled.add(k); got.push(k);
+    }
+    let first = null;
+    if (u.products.length) {
+      const list = u.products.map((x) => ({ ...x }));
+      if (mine === "products" || !hasCurrent()) first = list.shift();
+      queue = [...queue, ...list];
+      got.push("products");
+    }
+    if (mine === "products") {
+      if (!first) { // only the customer's details were said: note them and ask this question again
+        if (!got.length) return false;
+        status(`✓ ${got.map((k) => describe(k)).join(" · ")}`);
+        say(heardBack(got) + spoken(s), listen);
+        return true;
+      }
+      if (s.key === "req_product" && !first.req_product) return false; // the model is still not clear: ask it as usual
+      applyProduct(first);
+      autoFilled.delete(s.key);
+      return finishTake(got, s.key);
+    }
+    if (first) { queue.unshift(first); }
+    if (u[s.key]) { // this question's answer was in the sentence too
+      data[s.key] = u[s.key]; answered.add(s.key);
+      return finishTake(got, s.key);
+    }
+    // only other answers: say what was understood and ask this question again
+    status(`✓ ${got.map((k) => describe(k)).join(" · ")}`);
+    say(heardBack(got) + spoken(s), listen);
+    return true;
+  }
+  function finishTake(got, key) {
+    const s = STEPS[i];
+    lastHeard = null;
+    const input = box.querySelector("#vw-answer");
+    if (input) input.value = data[key] || "";
+    status(`✓ ${[key, ...got].filter((k, n, a) => a.indexOf(k) === n).map((k) => describe(k)).join(" · ")}`);
+    setTimeout(() => {
+      if (closed) return;
+      const prefix = talk ? heardBack([key, ...got.filter((k) => k !== key)]) : "";
+      goOn(i, prefix, s);
+    }, 450);
+    return true;
+  }
+  const describe = (k) => (k === "products" ? `${queue.length + (hasCurrent() ? 1 : 0)} product${queue.length + (hasCurrent() ? 1 : 0) === 1 ? "" : "s"}`
+    : k === "pincode" ? `Pincode ${data.pincode}` : PROD_KEYS.includes(k) ? `${STEPS[stepOf(k)].label}: ${data[k]}`
+      : `${STEPS[stepOf(k)].label}: ${k === "phone" ? brain.spacedDigits(data[k]) : data[k]}`);
+  /** "Name: Ravi Kumar. Mobile: 9 8 7 6 5, 4 3 2 1 0." — spoken before the next question */
+  function heardBack(keys) {
+    const parts = [];
+    for (const k of keys) {
+      if (k === "products") {
+        if (hasCurrent()) parts.push([data.req_product || data.req_product_type, data.est_variant, data.req_size, data.req_colour, data.est_qty && qtyText(data.est_qty)].filter(Boolean).join(", "));
+        if (queue.length) parts.push(`and ${queue.length} more product${queue.length > 1 ? "s" : ""}`);
+      } else if (PROD_KEYS.includes(k)) {
+        if (k === "req_product" || k === "req_product_type") parts.push([data.req_product || data.req_product_type, data.est_variant, data.req_size, data.req_colour, data.est_qty && qtyText(data.est_qty)].filter(Boolean).join(", "));
+      } else if (data[k]) parts.push(ta() ? (k === "phone" ? sayDigits(data[k]) : data[k]) : `${k === "pincode" ? "Pincode" : STEPS[stepOf(k)].label}: ${k === "phone" || k === "pincode" ? sayDigits(data[k]) : data[k]}`);
+    }
+    const uniq = [...new Set(parts.filter(Boolean))];
+    return uniq.length ? (ta() ? "சரி. " : "Got it. ") + uniq.join(". ") + ". " : "";
+  }
+
+  // ------------------------------------------------------------ spoken commands
+  function command(c) {
+    const s = STEPS[i];
+    stopAll(); setMic(false);
+    if (c.cmd === "back") return show(prevIdx(i));
+    if (c.cmd === "repeat") return show(i);
+    if (c.cmd === "help") { status(HELP); return say(ta() ? HELP_TA : HELP, listen); }
+    if (c.cmd === "stop") { autoMic = false; return status("Stopped listening. Tap the mic to speak again."); }
+    if (c.cmd === "restart") {
+      Object.keys(data).forEach((k) => delete data[k]);
+      data.state = "Tamil Nadu";
+      products.length = 0; queue = []; ticked = []; answered.clear(); autoFilled.clear(); toSummary = false; askedFirst = true;
+      return show(0, { prefix: talk ? (ta() ? "சரி, முதலில் இருந்து. " : "Okay, starting again. ") : "" });
+    }
+    if (c.cmd === "next") return data[s.key] ? accept(data[s.key]) : retry(`${s.label} is needed`);
+    if (c.cmd === "change") {
+      if (PROD_KEYS.includes(c.field) && !hasCurrent() && products.length) { // a product already finished: bring the last one back
+        const last = products.pop();
+        for (const k of PROD_KEYS) if (last[k]) { data[k] = last[k]; answered.add(k); }
+      }
+      const k = stepOf(c.field);
+      if (k < 0 || !applies(STEPS[k])) return retry(`${STEPS[k]?.label || "That"} is not asked here`);
+      autoFilled.delete(c.field);
+      resume = true;
+      return show(k, { prefix: talk ? (ta() ? "சரி. " : "Okay. ") : "" });
+    }
+    return listen();
+  }
+
+  /** "Another product?": yes / no — or straight away the next product ("yes, 5 flush doors 7 by 3"). */
+  function answerMore(t, typed) {
+    const yn = brain.parseYesNo(t);
+    if (!typed && yn.value !== "No") {
+      const u = brain.understand(t, brainCtx());
+      if (u.products.length) { queue = [...u.products.map((x) => ({ ...x })), ...queue]; return accept("Yes"); }
+    }
+    if (yn.error) return retry(yn.error);
+    accept(yn.value);
+  }
+
+  function retry(msg, r = {}) {
     setError(msg);
     status(msg);
-    if (autoMic && speechSupported()) say(msg + ". " + spoken(STEPS[i]), listen);
+    if (autoMic && speechSupported()) say(r.ask ? msg : msg + ". " + spoken(STEPS[i]), listen);
   }
 
   function accept(value, also) {
     const s = STEPS[i];
     stopAll(); setMic(false);
-    const command = (h) => SKIP.test(h) || KEEP.test(h) || BACK.test(h) || YES.test(h) || NO.test(h); // "no", "skip", "back"… are not answers
-    if (lastHeard && lastHeard.step === i && LEARNABLE.has(s.key) && value && !command(lastHeard.heard)) {
+    const notAnswer = (h) => SKIP.test(h) || KEEP.test(h) || !!brain.detectCommand(h) || /^(yes|no)$/i.test(h); // "no", "skip", "back"… are not answers
+    if (lastHeard && lastHeard.step === i && LEARNABLE.has(s.key) && value && !notAnswer(lastHeard.heard)) {
       const corrected = normText(value) !== normText(lastHeard.result || "");
       if (corrected || lastHeard.recalled) learn(s.key, lastHeard.heard, value, lang); // new correction, or a used one counts up
       heardLog[s.key] = { heard: lastHeard.heard, result: value };
@@ -559,18 +680,30 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       delete heardLog[s.key];
     }
     lastHeard = null;
+    phonePartial = "";
     const changed = data[s.key] !== (value ?? "");
     data[s.key] = value ?? "";
     answered.add(s.key);
-    for (const [k, v] of Object.entries(also || {})) if (v && !data[k]) { data[k] = v; answered.add(k); }
-    const forget = (...keys) => keys.forEach((k) => { delete data[k]; answered.delete(k); });
+    autoFilled.delete(s.key);
+    const forget = (...keys) => keys.forEach((k) => { delete data[k]; answered.delete(k); autoFilled.delete(k); });
     if (changed && s.key === "req_product_type" && productOf(data.req_product) && categoryOf(data.req_product_type)?.id !== productOf(data.req_product).category_id) {
       forget("req_product", "req_size", "est_variant");
     }
     if (changed && s.key === "req_product") forget("req_size", "est_variant");
+    // the other answers said with this one (a product with its size, a town at the end of the address …)
+    const got = [];
+    for (const [k, v] of Object.entries(also || {})) {
+      if (!v || k === s.key) continue;
+      if (k === "thickness") continue;
+      if (data[k] && !autoFilled.has(k) && !PROD_KEYS.includes(k)) continue; // never replace what the person answered
+      data[k] = String(v); answered.add(k); autoFilled.add(k); got.push(k);
+    }
+    if (also?.thickness) carry.thickness = also.thickness;
+    if (carry.thickness && productOf(data.req_product) && !data.est_variant) { applyProduct({ req_product: data.req_product, thickness: carry.thickness }); carry = {}; }
+    if (data.est_variant && productOf(data.req_product) && !variantsOf(data).some((v) => v.name === data.est_variant)) forget("est_variant");
     const input = box.querySelector("#vw-answer");
     if (input) input.value = data[s.key];
-    status(`✓ ${s.label}: ${shown(s)}`);
+    status(`✓ ${s.label}: ${shown(s)}${got.length ? " · " + got.filter((k) => k !== "req_product_type").map((k) => describe(k)).join(" · ") : ""}`);
     const go = () => {
       if (closed) return;
       if (s.key === "more") {
@@ -579,34 +712,51 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
         if (!more) return finish();
         products.push(currentProduct());
         clearProduct();
-        const ta = lang === "ta-IN" && pickVoice("ta-IN");
-        return show(STEPS.findIndex((x) => x.key === "req_product_type"), { prefix: talk ? (ta ? "சரி, அடுத்த பொருள். " : "Okay, the next product. ") : "" });
+        const lead = talk ? (ta() ? "சரி, அடுத்த பொருள். " : "Okay, the next product. ") : "";
+        if (queue.length) { applyProduct(queue.shift()); return goOn(stepOf("req_product_type") - 1, lead + heardBack(["products"])); }
+        return show(stepOf("req_product_type"), { prefix: lead });
       }
       if (toSummary) return summary();
-      const n = nextIdx(i);
-      if (queue.length && STEPS[n]?.key === "more") { // the next ticked model
-        const back = readBack(s); // before the answers are cleared
-        products.push(currentProduct());
-        clearProduct();
-        const r = productFrom(queue.shift(), data);
-        data.req_product = r.value;
-        if (r.also?.req_product_type) data.req_product_type = r.also.req_product_type;
-        answered.add("req_product"); answered.add("req_product_type");
-        const ta = lang === "ta-IN" && pickVoice("ta-IN");
-        const k = nextIdx(STEPS.findIndex((x) => x.key === "req_product"));
-        return show(k, { prefix: talk ? `${back}${ta ? "அடுத்து" : "Next"}: ${data.req_product}. ` : "" });
+      const lead = readBack(s) + (got.length ? heardBack(got.filter((k) => !PROD_KEYS.includes(k) || k === "req_product")) : "");
+      if (resume) { // changed on request: carry on where the questions were left
+        resume = false;
+        const open = STEPS.findIndex((x) => applies(x) && x.key !== "more" && !data[x.key]);
+        if (open >= 0) return show(open, { prefix: lead });
+        if (hasCurrent()) return show(stepOf("more"), { prefix: lead });
+        return finish();
       }
-      if (n < 0) finish(); else show(n, { prefix: readBack(s) });
+      goOn(i, lead, s);
     };
     setTimeout(go, 450);
+  }
+
+  /** On to the next question still to answer (the next queued product when this one is done). */
+  function goOn(from, prefix = "", s = STEPS[from]) {
+    const n = nextIdx(from);
+    if (queue.length && (n < 0 || STEPS[n]?.key === "more") && hasCurrent()) { // the next ticked / said product
+      const back = s && PROD_KEYS.includes(s.key) ? readBack(s) : "";
+      products.push(currentProduct());
+      clearProduct();
+      applyProduct(queue.shift());
+      const k = nextIdx(stepOf("req_product_type") - 1);
+      const lead = talk ? `${back && !prefix ? back : prefix}${ta() ? "அடுத்து" : "Next"}: ${data.req_product || data.req_product_type}. ` : "";
+      if (k < 0 || STEPS[k].key === "more") return goOn(k < 0 ? STEPS.length - 1 : k - 1, lead);
+      return show(k, { prefix: lead });
+    }
+    if (n >= 0 && STEPS[n].key === "req_product_type" && !hasCurrent() && queue.length) { // products said earlier in a sentence
+      applyProduct(queue.shift());
+      return goOn(n - 1, prefix + heardBack(["products"]));
+    }
+    if (n < 0) return finish();
+    show(n, { prefix });
   }
 
   /** "Mobile: 9 8 7 6 5, 4 3 2 1 0. " — spoken before the next question so a mistake is noticed at once. */
   function readBack(s) {
     const v = data[s.key];
     if (!talk || !v) return "";
-    const said = s.digits === "phone" ? sayDigits(v) : s.key === "est_qty" ? `${v} ${productOf(data.req_product)?.unit || ""}` : v;
-    return lang === "ta-IN" && pickVoice("ta-IN") ? `சரி, ${said}. ` : `${s.label}: ${said}. `;
+    const said = s.digits === "phone" ? sayDigits(v) : s.key === "est_qty" ? qtyText(v) : v;
+    return ta() ? `சரி, ${said}. ` : `${s.label}: ${said}. `;
   }
 
   // ------------------------------------------------------------ confirm and save
@@ -617,12 +767,13 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       products.push(currentProduct());
       clearProduct();
     }
+    if (queue.length) { applyProduct(queue.shift()); return goOn(stepOf("req_product_type") - 1, heardBack(["products"])); }
     const missing = STEPS.find((s) => !PROD_KEYS.includes(s.key) && s.key !== "more" && applies(s) && s.required && !data[s.key]);
     if (missing) return show(STEPS.indexOf(missing));
-    if (!products.length) return show(STEPS.findIndex((x) => x.key === "req_product_type"));
+    if (!products.length) return show(stepOf("req_product_type"));
     if (!estimateMode) return summary();
     stopAll();
-    say(lang === "ta-IN" && pickVoice("ta-IN") ? "மதிப்பீடு தயார்." : "Here is the estimate. Please check it and tap Save customer and estimate.");
+    say(ta() ? "மதிப்பீடு தயார்." : "Here is the estimate. Please check it and tap Save customer and estimate.");
     handedOff = true;
     m.close();
     onEstimate && onEstimate({ ...data, products: products.map((x) => ({ ...x })) });
@@ -645,21 +796,42 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
           <button class="btn btn-sm" data-add-product style="justify-self:start">${icon("plus")} Add another product</button></div></dd>
       </dl></div>
       <div class="field-error" data-err hidden style="margin-top:8px"></div>
+      <div class="center small muted" data-status role="status" style="margin-top:8px"></div>
       <div style="display:flex;gap:16px;justify-content:center;margin-top:18px">
         <button class="btn btn-lg btn-danger" data-no style="min-width:140px" aria-label="Cancel, do not add">${icon("x")} Cancel</button>
         <button class="btn btn-lg btn-primary" data-yes style="min-width:180px" aria-label="Yes, add this customer">${icon("check")} Add customer</button>
       </div>`;
     box.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => show(Number(b.dataset.edit))));
     box.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { products.splice(Number(b.dataset.rm), 1); summary(); }));
-    box.querySelector("[data-add-product]").addEventListener("click", () => { toSummary = false; show(STEPS.findIndex((x) => x.key === "req_product_type")); });
+    box.querySelector("[data-add-product]").addEventListener("click", () => { toSummary = false; show(stepOf("req_product_type")); });
     box.querySelector("[data-no]").addEventListener("click", () => { m.close(); toast("Customer not added", ""); });
     box.querySelector("[data-yes]").addEventListener("click", save);
-    say(lang === "ta-IN" && pickVoice("ta-IN") ? "விவரங்களைச் சரிபார்க்கவும். இந்த வாடிக்கையாளரைச் சேர்க்கலாமா?" : "Please check the details. Is it OK to add this customer?");
+    say(ta() ? "விவரங்களைச் சரிபார்க்கவும். இந்த வாடிக்கையாளரைச் சேர்க்கலாமா?" : "Please check the details. Is it OK to add this customer? Say yes, or say what to change.",
+      () => { if (autoMic) listenSummary(); });
+  }
+  /** On the summary: "yes" adds the customer, "change the city" goes back to that question. */
+  function listenSummary() {
+    if (closed || rec || !speechSupported() || !toSummary) return;
+    rec = startListening({
+      lang, continuous: false, onText: () => {}, onError: () => {},
+      onEnd: (fin) => {
+        if (closed || !rec || !toSummary) return;
+        rec = null;
+        const t = clean(fin);
+        if (!t) return status("Tap Add customer, or the pencil to change something.");
+        const c = brain.detectCommand(t);
+        if (c?.cmd === "change") { const k = stepOf(c.field); if (k >= 0 && applies(STEPS[k])) { toSummary = false; return show(k); } }
+        if (brain.parseYesNo(t).value === "Yes" && t.split(/\s+/).length <= 4) return save();
+        status("Say yes to add the customer, or say what to change — for example “change the city”.");
+      },
+    });
+    if (rec) status("Listening… say yes, or what to change");
   }
 
   async function save() {
     if (saving) return;
     saving = true;
+    stopAll();
     const yes = box.querySelector("[data-yes]");
     if (yes) { yes.disabled = true; yes.innerHTML = `${icon("check")} Saving…`; }
     const body = Object.fromEntries(Object.entries(data).filter(([k]) => !PROD_KEYS.includes(k) && k !== "more").map(([k, v]) => [k, v || ""]));
@@ -687,13 +859,13 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
         } catch {}
       }
       const k = STEPS.findIndex((s) => s.key === e.field);
-      if (k >= 0) { show(k, { prefix: e.message + ". " }); setError(e.message); }
+      if (k >= 0) { toSummary = false; show(k, { prefix: e.message + ". " }); setError(e.message); }
       else { setError(e.message || "Could not save"); toast(e.message || "Could not save", "err"); if (yes) { yes.disabled = false; yes.innerHTML = `${icon("check")} Add customer`; } }
     }
   }
 
   // start: first unanswered question (all of them when nothing was given)
   const first = STEPS.findIndex((s) => applies(s) && !answered.has(s.key));
-  show(first < 0 ? STEPS.findIndex((x) => x.key === "req_product_type") : first);
+  show(first < 0 ? stepOf("req_product_type") : first);
   return m;
 }

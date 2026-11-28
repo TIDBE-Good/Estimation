@@ -4,6 +4,8 @@ import { icon } from "./icons.js";
 import { openHandwritingPad } from "./handwriting.js";
 import { startListening, speechSupported } from "./assistant.js";
 import { toast } from "./ui.js";
+import * as brain from "./voicebrain.js";
+import { vocabulary } from "./voicelearn.js";
 
 const TYPES = new Set(["text", "tel", "number", "email", "search", ""]);
 let pill = null, target = null, rec = null;
@@ -75,20 +77,54 @@ function dictate(btn) {
   const el = target;
   const numeric = el.type === "number" || el.type === "tel" || el.inputMode === "numeric" || el.inputMode === "decimal";
   btn.classList.add("live");
+  const field = el.name || "";
+  const long = field === "address" || field === "delivery_address" || el.tagName === "TEXTAREA";
+  const startedWith = el.type === "tel" && /^\d{1,9}$/.test(el.value) ? el.value : ""; // the first part of a number said before
   rec = startListening({
     lang: localStorage.getItem("stm_voice_lang") || "en-IN", continuous: false,
+    silenceMs: el.type === "tel" ? 1800 : long ? 2000 : 0, // numbers and addresses: keep listening through short pauses
+    doneWhen: el.type === "tel" ? (t) => !!brain.parsePhone(t, { partial: startedWith }).value : null,
+    keepAlive: el.type === "tel" || long, // phones that stop at the first pause listen on
     onText: () => {},
     onEnd: (text) => {
       btn.classList.remove("live"); rec = null;
       if (!text) return;
-      if (el.type === "tel") setValue(el, text.replace(/\D/g, "").slice(-10));
-      else if (numeric) { const n = spokenNumber(text); if (n) setValue(el, n); else toast("Did not catch a number — please try again", "err"); }
-      else if (el.type === "email") setValue(el, text.toLowerCase().replace(/\s+at\s+/g, "@").replace(/\s+dot\s+/g, ".").replace(/\s/g, ""));
-      else setValue(el, text, true);
+      fillFromSpeech(el, field, text, numeric, startedWith);
       el.focus();
     },
     onError: (msg) => { btn.classList.remove("live"); rec = null; toast(msg, "err"); },
   });
+}
+
+/** What was said, understood for this kind of box: a name without "my name is", a mobile number from spoken digits,
+ *  an address (its town and pincode go to their own boxes when those are empty), a town, a number. */
+function fillFromSpeech(el, field, text, numeric, partial = "") {
+  const other = (n) => el.form?.querySelector(`[name="${n}"]`);
+  const fail = (msg) => toast(msg, "err");
+  const customerForm = !!other("phone"); // a person's name / town / address only in a customer's details
+  if (!customerForm && /^(name|city|address|delivery_address)$/.test(field)) { setValue(el, text, true); return; }
+  if (el.type === "tel" || /^(phone|whatsapp|mobile)$/.test(field)) {
+    const r = brain.parsePhone(text, { partial });
+    if (r.value) setValue(el, r.value); else if (r.partial) { setValue(el, r.partial); fail(`${r.error} — tap the mic again`); } else fail(r.error);
+  } else if (field === "pincode") {
+    const d = brain.phoneDigits(text).slice(0, 6);
+    if (d.length === 6) setValue(el, d); else fail("Please say the 6-digit pincode");
+  } else if (field === "name") {
+    const r = brain.parseName(text, { known: vocabulary("name") });
+    if (r.value) setValue(el, r.value); else fail(r.error);
+  } else if (field === "city") {
+    const r = brain.parseCity(text, { known: vocabulary("city") });
+    if (r.value) setValue(el, r.value); else fail(r.error);
+  } else if (field === "address" || field === "delivery_address") {
+    const r = brain.parseAddress(text, { known: vocabulary("city") });
+    if (!r.value) { fail(r.error); return; }
+    setValue(el, r.value, true);
+    for (const [k, v] of Object.entries(r.also || {})) { const o = other(k === "phone" ? "phone" : k); if (o && !o.value && v) setValue(o, v); }
+  } else if (numeric) {
+    const n = brain.numbersIn(text, "size")[0];
+    if (n != null) setValue(el, String(n)); else fail("Did not catch a number — please try again");
+  } else if (el.type === "email") setValue(el, text.toLowerCase().replace(/\s+at\s+/g, "@").replace(/\s+dot\s+/g, ".").replace(/\s/g, ""));
+  else setValue(el, text, true);
 }
 
 function handwrite() {

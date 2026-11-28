@@ -104,8 +104,15 @@ The demo loads **sample prices** for testing only. These are *not* Shankar Timbe
   It fills in the customer, products, options, sizes, quantities, charges, discount and notes, and shows everything for you to **tick and confirm** before anything is added. Nothing is ever saved or billed automatically.
   - It understands spoken numbers (“two thousand five hundred”), Indian sizes (“8 into 4”), timber sizes (“10 feet 6 by 4 inch”), product nicknames (“ply”, “BWP”) and Tamil product names.
   - Voice needs **Chrome or Edge** (Android, Windows, Mac). The parser runs on your own server and **works offline**. Optionally set `AI_ASSISTANT_MODE=llm` and `ANTHROPIC_API_KEY` in `.env` to use Claude; if that fails, the app falls back to the built-in parser.
+- **Fill by voice (New Estimate and New Customer):** a voice agent asks one question at a time, in English or Tamil, and understands much more than the question asked.
+  - **Say it all at once if you like:** *“Ravi Kumar from Madurai, 98422 12578, needs 10 sheets of 18 mm commercial plywood 8 by 4 in teak colour, and 2 flush doors 7 by 3”* fills the name, mobile, town, both products with their sizes, thickness, colours and quantities, and asks only what is still missing.
+  - **Numbers the way people say them:** “nine eight double four…”, “ninety eight forty two…”, a mobile number said in two parts, Tamil numbers (“இருபத்தஞ்சு” = 25, “ஏழரை” = 7½, “எட்டுக்கு நாலு” = 8 by 4), “a dozen”, “three fourth inch” (19 mm), “84 by 36 inches” (7 × 3 ft).
+  - **Names, places and products from your shop:** Tamil names are written the usual English way (“கோகுல் ஆனந்த்” → Gokul Anand). It knows Tamil Nadu towns and Coimbatore areas in Tamil and English (“கோவை” → Coimbatore, “மதுரையிலிருந்து” → Madurai), shop words (“ply”, “sunmica”, “BWP”, “MR”), and every product's **Search & voice words** from the product page.
+  - **It checks with you:** a sentence is not taken as a name (“That sounded like a sentence”), a new town is read back for a “yes”, and “ply” gets “Which one? Commercial, Waterproof…” instead of a guess.
+  - **Commands any time:** “go back”, “repeat”, “change the mobile number”, “change the size”, “start again”, “stop”, “help”. On the New Customer summary, say “yes” to add the customer.
+  - It **learns** from every correction made in the shop, for everyone.
 - **Mic and pen on every box:** when you tap into any text or number field, small 🎤 and ✍ buttons appear.
-  - 🎤 dictates into that field.
+  - 🎤 dictates into that field. In a customer's details it understands the field: a name without “my name is”, a mobile number from spoken digits, an address (its town and pincode go into their own boxes).
   - ✍ opens a **handwriting pad**. Write one letter or number at a time with a finger or stylus; it is recognised **offline in the browser**. Wrong guess? Tap the right character and the app learns your handwriting (saved on that device).
   - Choose **123** (numbers) or **ABC** (letters) on the pad for best accuracy. It supports English capitals, digits, `-` and `/`.
 - The keyboard always works too, and all three can be mixed in the same form.
@@ -176,6 +183,8 @@ See `.env.example`. The main settings are `PORT`, `ADMIN_PASSWORD`, `SECRET_KEY`
 ```bash
 pip install pytest
 python -m pytest -q
+# the voice agent's understanding alone (thousands of spoken sentences; needs Node.js 22+):
+node tests/voice_brain_test.mjs
 ```
 There are 36 tests. They cover:
 - GST maths: intra/inter-state, mixed rates, discount spreading, rounding, sq.ft/cu.ft/r.ft.
@@ -202,6 +211,7 @@ app/
   static/            single-page app (no build step): index.html, css/, js/, img/
     js/handwriting.js  offline handwriting recogniser ($P point-cloud)
     js/assistant.js    voice assistant;  js/inputhelper.js  mic/pen on every field
+    js/voicecustomer.js  Fill by voice;  js/voicebrain.js  what spoken answers mean;  js/voicedata.js  its word lists
 manage.py  demo_data.py  tests/  docs/MASTER_PROMPT.md
 ```
 
