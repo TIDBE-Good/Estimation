@@ -1,0 +1,12 @@
+[project]
+name = "shankar-timber-mart"
+version = "1.0.0"
+description = "Shankar Timber Mart estimates & billing (Flask)"
+requires-python = ">=3.12"
+dependencies = [
+    "Flask>=3.0,<4",
+    "reportlab>=4.0,<5",
+]
+
+[tool.vercel]
+entrypoint = "wsgi:app"
