@@ -1,11 +1,12 @@
 [project]
 name = "shankar-timber-mart"
 version = "1.0.0"
-description = "Shankar Timber Mart estimates & billing (Flask). Vercel deploy is demo-only: data in /tmp is not kept."
+description = "Shankar Timber Mart estimates & billing (Flask). Data is kept in PostgreSQL (Neon) via DATABASE_URL."
 requires-python = ">=3.12"
 dependencies = [
     "Flask>=3.0,<4",
     "reportlab>=4.0,<5",
+    "psycopg[binary]>=3.2,<4",
 ]
 
 [tool.vercel]

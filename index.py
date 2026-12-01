@@ -1,11 +1,11 @@
 """Vercel entrypoint for Shankar Timber Mart (the Flask app lives in ./shankar-timber-mart).
 
-DEMO ONLY: Vercel's project folder is read-only and only /tmp is writable, and /tmp is wiped
-on cold starts and every deploy. The SQLite database therefore starts empty again regularly.
-For real shop use, run the app on the shop PC or on a host with a persistent disk.
+Data is stored in PostgreSQL (Neon) when DATABASE_URL or POSTGRES_URL is set: connect the database in
+Vercel -> Project -> Storage. Without it the app falls back to SQLite in /tmp, which Vercel wipes.
 
 Set these in Vercel -> Project -> Settings -> Environment Variables:
-  ADMIN_PASSWORD   password for the 'admin' login (otherwise the default Admin@123 is used)
+  DATABASE_URL     added automatically when a Neon database is connected to the project
+  ADMIN_PASSWORD   password for the first 'admin' login (otherwise the default Admin@123 is used)
   SECRET_KEY       a long random string (otherwise everyone is logged out on each cold start)
 """
 import os

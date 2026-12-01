@@ -101,6 +101,9 @@ def cmd_reset_password(args):
 def cmd_backup(args):
     app = create_app()
     path = args.path or os.path.join(app.config["BACKUP_DIR"], f"manual_{now().strftime('%Y%m%d_%H%M%S')}.db")
+    if str(app.config["DATABASE"]).startswith(("postgres://", "postgresql://")):
+        sys.exit("The data is in the online Postgres database (DATABASE_URL). Its backups are managed by the "
+                 "provider (Neon console → Backup & Restore).")
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     src = sqlite3.connect(app.config["DATABASE"])
     dst = sqlite3.connect(path)

@@ -10,7 +10,7 @@ from datetime import timedelta
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from .db import close_db, connect, init_schema
+from .db import close_db, connect, database_url, init_schema, is_pg, is_pg_target, table_columns
 from .util import ApiError, now, now_str
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -50,12 +50,12 @@ def _secret_key(instance_dir):
 
 def migrate(conn):
     """Bring an existing database up to the current schema (safe to run on every start)."""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(products)")}
+    cols = table_columns(conn, "products")
     if "model_no" not in cols:
         conn.execute("ALTER TABLE products ADD COLUMN model_no TEXT")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_products_model_no ON products(model_no COLLATE NOCASE) "
                  "WHERE model_no IS NOT NULL AND model_no <> ''")
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(customers)")}
+    cols = table_columns(conn, "customers")
     for col in ("req_product_type", "req_product", "req_size", "req_colour", "req_items"):
         if col not in cols:
             conn.execute(f"ALTER TABLE customers ADD COLUMN {col} TEXT")
@@ -67,9 +67,13 @@ def bootstrap_database(path, admin_password=None):
     from .seed import seed_catalogue
     conn = connect(path)
     try:
+        if is_pg(conn):
+            # several serverless instances may start at once: one at a time creates/updates the tables
+            conn.execute("BEGIN IMMEDIATE")
         init_schema(conn)
         migrate(conn)
-        conn.execute("BEGIN IMMEDIATE")
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
         if conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0] == 0:
             seed_catalogue(conn)
         if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
@@ -84,8 +88,9 @@ def bootstrap_database(path, admin_password=None):
 
 
 def auto_backup(db_path, backup_dir, keep=14):
-    """One automatic backup per day (on first start of the day); keeps the last `keep`."""
-    if not os.path.exists(db_path):
+    """One automatic backup per day (on first start of the day); keeps the last `keep`.
+    SQLite only: a Postgres provider (e.g. Neon) keeps its own backups / point-in-time restore."""
+    if is_pg_target(db_path) or not os.path.exists(db_path):
         return None
     os.makedirs(backup_dir, exist_ok=True)
     target = os.path.join(backup_dir, f"auto_{now().strftime('%Y%m%d')}.db")
@@ -109,7 +114,8 @@ def create_app(test_config=None):
 
     app = Flask(__name__, static_folder="static", static_url_path="/static")
     app.config.update(
-        DATABASE=os.environ.get("DATABASE_PATH") or os.path.join(instance_dir, "shankar_timber.db"),
+        # PostgreSQL when DATABASE_URL / POSTGRES_URL is set (e.g. Neon on Vercel), else a local SQLite file
+        DATABASE=database_url() or os.environ.get("DATABASE_PATH") or os.path.join(instance_dir, "shankar_timber.db"),
         UPLOAD_DIR=os.path.join(instance_dir, "uploads"),
         BACKUP_DIR=os.environ.get("BACKUP_DIR") or os.path.join(instance_dir, "backups"),
         SECRET_KEY=_secret_key(instance_dir),

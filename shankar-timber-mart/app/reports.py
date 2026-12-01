@@ -121,7 +121,7 @@ def dashboard():
     if emp:
         tp_c.append("i.created_by = ?")
         tp_p.append(emp)
-    top_products = rows(conn, f"""SELECT d.product_id, d.name, d.kind, SUM(d.qty) AS qty, MAX(d.unit) AS unit,
+    top_products = rows(conn, f"""SELECT d.product_id, d.name, MAX(d.kind) AS kind, SUM(d.qty) AS qty, MAX(d.unit) AS unit,
         SUM(d.measure) AS measure, MAX(d.pricing_basis) AS pricing_basis,
         ROUND(SUM(d.taxable),2) AS taxable, ROUND(SUM(d.total),2) AS total, COUNT(DISTINCT i.id) AS invoices
         FROM doc_items d JOIN invoices i ON d.doc_type='invoice' AND d.doc_id = i.id
@@ -150,7 +150,7 @@ def dashboard():
            AND i.invoice_date BETWEEN ? AND ?) AS sales,
         (SELECT COUNT(*) FROM customers c WHERE c.created_by = u.id AND substr(c.created_at,1,10) BETWEEN ? AND ?)
            AS customers
-        FROM users u WHERE {' AND '.join(emp_c)} ORDER BY sales DESC, estimates DESC""",
+        FROM users u WHERE {' AND '.join(emp_c)} ORDER BY sales DESC, estimates DESC, u.id""",
                      [frm, to] * 4 + emp_p) if has_perm("perm_view_reports") else []
 
     # customer growth: new customers per month (last 12 months) + running total
@@ -253,7 +253,7 @@ def r_hsn(conn, a):
         ROUND(SUM(d.cgst),2) AS cgst, ROUND(SUM(d.sgst),2) AS sgst, ROUND(SUM(d.igst),2) AS igst,
         ROUND(SUM(d.total),2) AS total
         FROM doc_items d JOIN invoices i ON d.doc_type='invoice' AND d.doc_id = i.id
-        WHERE i.status <> 'cancelled' AND {w} GROUP BY hsn, uqc, d.gst_rate ORDER BY hsn""", p)
+        WHERE i.status <> 'cancelled' AND {w} GROUP BY 1, 3, 5 ORDER BY 1""", p)
     totals = {k: round(sum(r[k] for r in data), 2) for k in ("taxable", "cgst", "sgst", "igst", "total")}
     return data, totals
 
@@ -267,11 +267,11 @@ def r_outstanding(conn, a):
         p.append(emp)
     today = today_str()
     data = rows(conn, f"""SELECT c.code AS customer_id, i.bill_name AS customer, i.bill_phone AS phone,
-        i.number AS invoice, i.invoice_date AS date, i.due_date, CAST(MAX(0, julianday(?) - julianday(i.due_date))
-        AS INTEGER) AS days_overdue, i.grand_total AS total, i.amount_paid AS paid, i.balance, i.status,
+        i.number AS invoice, i.invoice_date AS date, i.due_date, CASE WHEN julianday(?) > julianday(i.due_date)
+        THEN CAST(julianday(?) - julianday(i.due_date) AS INTEGER) ELSE 0 END AS days_overdue, i.grand_total AS total, i.amount_paid AS paid, i.balance, i.status,
         u.full_name AS employee
         FROM invoices i JOIN customers c ON c.id = i.customer_id LEFT JOIN users u ON u.id = i.created_by
-        WHERE {' AND '.join(c)} ORDER BY days_overdue DESC, i.invoice_date""", [today] + p)
+        WHERE {' AND '.join(c)} ORDER BY days_overdue DESC, i.invoice_date""", [today, today] + p)
     totals = {k: round(sum(r[k] for r in data), 2) for k in ("total", "paid", "balance")}
     return data, totals
 
@@ -305,7 +305,7 @@ def r_employees(conn, a):
         c.append("u.id = ?")
         p.append(emp)
     data = rows(conn, f"""SELECT u.full_name AS employee, u.username, u.role,
-        CASE WHEN u.is_active THEN 'Active' ELSE 'Inactive' END AS account,
+        CASE WHEN u.is_active = 1 THEN 'Active' ELSE 'Inactive' END AS account,
         (SELECT COUNT(*) FROM customers c WHERE c.created_by = u.id AND substr(c.created_at,1,10) BETWEEN ? AND ?)
           AS customers_added,
         (SELECT COUNT(*) FROM estimates e WHERE e.created_by = u.id AND e.is_deleted = 0
@@ -319,7 +319,7 @@ def r_employees(conn, a):
         (SELECT ROUND(COALESCE(SUM(amount),0),2) FROM payments pm WHERE pm.created_by = u.id AND pm.is_void = 0
            AND substr(pm.paid_at,1,10) BETWEEN ? AND ?) AS collected,
         u.last_login_at AS last_login
-        FROM users u WHERE {' AND '.join(c)} ORDER BY sales DESC""", [frm, to] * 6 + p)
+        FROM users u WHERE {' AND '.join(c)} ORDER BY sales DESC, u.id""", [frm, to] * 6 + p)
     for r in data:
         r["conversion_pct"] = round(r["converted"] * 100 / r["estimates"], 1) if r["estimates"] else 0
     totals = {k: round(sum(r[k] for r in data), 2) for k in ("estimates", "converted", "invoices", "sales",

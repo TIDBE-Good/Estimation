@@ -10,7 +10,7 @@ import tempfile
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
 from .auth import PERM_FIELDS, admin_required, audit, diff, hash_password, public_user, validate_password
-from .db import get_db, row, rows, scalar, tx
+from .db import get_db, is_pg, row, rows, scalar, tx
 from .settings_store import DEFAULTS, get_settings, save_settings
 from .util import (ApiError, D, clean_text, model_key, normalize_gstin, normalize_model_no, normalize_phone, now_str,
                    r2, resolve_state, to_bool)
@@ -615,6 +615,9 @@ def trash():
 def backup():
     """Consistent online backup of the whole database (SQLite backup API)."""
     src = get_db()
+    if is_pg(src):
+        raise ApiError("This shop's data is in the online database (Neon). Its backups are kept there "
+                       "(Neon console → Backup & Restore). Use the Excel/CSV exports below for a copy.", status=400)
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     dst = sqlite3.connect(path)
@@ -632,7 +635,7 @@ def backup():
 
 EXPORTS = {
     "customers": "SELECT code, name, phone, whatsapp, email, address, delivery_address, city, state, pincode, gstin,"
-                 " req_product_type, req_product, req_size, req_colour, req_items AS all_products, created_at, CASE WHEN is_deleted THEN 'deleted' ELSE 'active' END AS status FROM customers ORDER BY id",
+                 " req_product_type, req_product, req_size, req_colour, req_items AS all_products, created_at, CASE WHEN is_deleted = 1 THEN 'deleted' ELSE 'active' END AS status FROM customers ORDER BY id",
     "products": "SELECT c.name AS category, p.name, p.model_no, p.subcategory, p.unit, p.pricing_basis, p.price_mode, p.price,"
                 " p.min_price, p.max_price, p.hsn, p.gst_rate, p.is_active FROM products p JOIN categories c"
                 " ON c.id = p.category_id ORDER BY c.sort_order, p.sort_order",
@@ -647,7 +650,7 @@ EXPORTS = {
                      " d.sgst, d.igst, d.total FROM doc_items d JOIN invoices i ON d.doc_type = 'invoice'"
                      " AND d.doc_id = i.id ORDER BY i.id, d.line_no",
     "payments": "SELECT p.receipt_no, p.paid_at, c.name AS customer, i.number AS invoice, e.number AS estimate,"
-                " p.method, p.reference, p.amount, CASE WHEN p.is_void THEN 'void' ELSE 'valid' END AS status"
+                " p.method, p.reference, p.amount, CASE WHEN p.is_void = 1 THEN 'void' ELSE 'valid' END AS status"
                 " FROM payments p JOIN customers c ON c.id = p.customer_id LEFT JOIN invoices i ON i.id = p.invoice_id"
                 " LEFT JOIN estimates e ON e.id = p.estimate_id ORDER BY p.id",
     "audit": "SELECT created_at, username, action, entity, entity_id, summary, details, ip FROM audit_log ORDER BY id",

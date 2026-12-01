@@ -596,7 +596,10 @@ def test_reports_dashboard_exports(admin, app):
     for name in ("customers", "products", "estimates", "invoices", "invoice_items", "payments", "audit"):
         assert admin.get(f"/api/admin/export/{name}").status_code == 200
     b = admin.get("/api/admin/backup")
-    assert b.status_code == 200 and b.data[:15] == b"SQLite format 3"
+    if os.environ.get("DATABASE_URL"):  # online Postgres: backups are kept by the provider, not downloaded
+        assert b.status_code == 400 and "Neon" in b.get_json()["error"]
+    else:
+        assert b.status_code == 200 and b.data[:15] == b"SQLite format 3"
 
 
 def test_employee_dashboard_is_own_scope(admin, app):

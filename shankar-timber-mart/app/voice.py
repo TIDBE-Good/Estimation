@@ -30,8 +30,8 @@ def memory():
     conn = get_db()
     items = rows(conn, "SELECT kind, heard, value, lang, uses FROM voice_memory ORDER BY uses DESC, updated_at DESC LIMIT ?",
                  (MAX_ITEMS,))
-    cities = [r["city"] for r in rows(conn, """SELECT city, COUNT(*) AS n FROM customers WHERE is_deleted = 0
-                AND city IS NOT NULL AND city <> '' GROUP BY city COLLATE NOCASE ORDER BY n DESC LIMIT 200""")]
+    cities = [r["city"] for r in rows(conn, """SELECT MIN(city) AS city, COUNT(*) AS n FROM customers WHERE is_deleted = 0
+                AND city IS NOT NULL AND city <> '' GROUP BY LOWER(city) ORDER BY n DESC, MIN(city) LIMIT 200""")]
     names = [r["name"] for r in rows(conn, "SELECT name FROM customers WHERE is_deleted = 0 ORDER BY id DESC LIMIT 300")]
     return jsonify(items=items, vocabulary={"city": cities, "name": names},
                    learned=scalar(conn, "SELECT COUNT(*) FROM voice_memory"))
