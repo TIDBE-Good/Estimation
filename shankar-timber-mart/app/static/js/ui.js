@@ -353,10 +353,15 @@ export function rateUnit(it) { return { sqft: "/sq.ft", cft: "/cu.ft", rft: "/r.
 // ---------------------------------------------------------------- charts (single series, validated colour --chart)
 export function barChart(data, { valueKey = "value", labelKey = "label", fmt = (v) => v, height = 220 } = {}) {
   if (!data.length) return emptyHTML("chart", "No data yet", "Numbers will appear here once there is activity.");
-  const W = 640, H = height, padL = 52, padB = 26, padT = 12, padR = 8;
+  // drawn at the phone's own width, so labels stay readable instead of being shrunk to a few pixels
+  const narrow = window.innerWidth <= 640;
+  const W = narrow ? Math.max(280, Math.min(640, window.innerWidth - 56)) : 640, H = narrow ? Math.min(height, 200) : height;
+  const padL = narrow ? 40 : 52, padB = 26, padT = 12, padR = 8;
   const max = Math.max(...data.map((d) => d[valueKey]), 1);
   const nice = Math.pow(10, Math.floor(Math.log10(max)));
-  const top = Math.ceil(max / nice) * nice;
+  let top = Math.ceil(max / nice) * nice;
+  // whole-number data (counts): keep the axis steps whole too (no "3.75 customers")
+  if (data.every((d) => Number.isInteger(d[valueKey])) && !Number.isInteger(top / 4)) top = Math.max(4, Math.ceil(max / 4) * 4);
   const bw = (W - padL - padR) / data.length;
   const barW = Math.max(3, Math.min(34, bw - 2));
   const y = (v) => padT + (H - padT - padB) * (1 - v / top);
@@ -365,7 +370,7 @@ export function barChart(data, { valueKey = "value", labelKey = "label", fmt = (
     const v = (top / 4) * i;
     grid += `<line class="grid-line" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}"/><text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${esc(shortNum(v))}</text>`;
   }
-  const every = Math.ceil(data.length / 10);
+  const every = Math.ceil(data.length / (narrow ? 6 : 10));
   const bars = data.map((d, i) => {
     const x = padL + i * bw + (bw - barW) / 2;
     const v = d[valueKey];
@@ -375,7 +380,7 @@ export function barChart(data, { valueKey = "value", labelKey = "label", fmt = (
     const lbl = i % every === 0 ? `<text x="${x + barW / 2}" y="${H - 8}" text-anchor="middle">${esc(d.short || d[labelKey])}</text>` : "";
     return `<g><rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${H - padT - padB}" fill="transparent" data-tip="${esc(d[labelKey])}: ${esc(fmt(v))}"/>${path ? `<path class="bar" d="${path}" pointer-events="none"/>` : ""}${lbl}</g>`;
   }).join("");
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Bar chart">${grid}${bars}</svg>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" ${narrow ? `style="height:auto;aspect-ratio:${W}/${H}"` : ""} role="img" aria-label="Bar chart">${grid}${bars}</svg>`;
 }
 function shortNum(v) {
   if (v >= 1e7) return (v / 1e7).toFixed(1).replace(/\.0$/, "") + "Cr";

@@ -2,9 +2,8 @@
 import io
 import os
 
-from flask import current_app
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -39,7 +38,7 @@ def _fonts():
     _fonts_ready = True
 
 
-def _styles():
+def _styles(accent=BROWN):
     _fonts()
     base = dict(fontName="DejaVu", fontSize=8.2, leading=10.4, textColor=DARK)
     return {
@@ -50,7 +49,7 @@ def _styles():
         "rb": ParagraphStyle("rb", **{**base, "alignment": TA_RIGHT, "fontName": "DejaVu-Bold"}),
         "c": ParagraphStyle("c", **{**base, "alignment": TA_CENTER}),
         "h": ParagraphStyle("h", **{**base, "fontName": "DejaVu-Bold", "fontSize": 15, "leading": 18,
-                                    "textColor": BROWN}),
+                                    "textColor": accent}),
         "title": ParagraphStyle("title", **{**base, "fontName": "DejaVu-Bold", "fontSize": 13, "leading": 16,
                                             "alignment": TA_RIGHT, "textColor": DARK}),
         "th": ParagraphStyle("th", **{**base, "fontName": "DejaVu-Bold", "fontSize": 7.4, "leading": 9,
@@ -58,7 +57,8 @@ def _styles():
         "thr": ParagraphStyle("thr", **{**base, "fontName": "DejaVu-Bold", "fontSize": 7.4, "leading": 9,
                                        "textColor": colors.white, "alignment": TA_RIGHT}),
         "grand": ParagraphStyle("grand", **{**base, "fontName": "DejaVu-Bold", "fontSize": 11, "leading": 14,
-                                            "alignment": TA_RIGHT, "textColor": BROWN}),
+                                            "alignment": TA_RIGHT, "textColor": accent}),
+        "accent": accent,
     }
 
 
@@ -70,18 +70,23 @@ def _e(v):
     return escape(str(v if v is not None else ""))
 
 
-def logo_path(settings):
-    up = current_app.config["UPLOAD_DIR"]
-    if settings.get("logo_file"):
-        p = os.path.join(up, settings["logo_file"])
-        if os.path.exists(p):
-            return p
+def logo_source(settings):
+    """The company's own logo (bytes kept in the database) or the built-in logo file."""
+    found = settings.get("logo")
+    if found:
+        return io.BytesIO(found[0])
     return os.path.join(os.path.dirname(__file__), "static", "img", "logo.png")
 
 
+def _accent(settings):
+    """Main colour of the company's theme (headings, table header, rules)."""
+    from .settings_store import THEMES
+    t = THEMES.get(settings.get("theme") or "")
+    return colors.HexColor(t[2]) if t and settings.get("theme") != "teak" else BROWN
+
+
 def _header(settings, title, meta_rows, st):
-    lp = logo_path(settings)
-    logo = Image(lp, width=24 * mm, height=24 * mm, kind="proportional")
+    logo = Image(logo_source(settings), width=24 * mm, height=24 * mm, kind="proportional")
     addr = ", ".join(x for x in [settings["address_line1"], settings["address_line2"], settings["city"]
                                  + (f" - {settings['pincode']}" if settings["pincode"] else ""),
                                  f"{settings['state']} ({settings['state_code']})"] if x)
@@ -101,7 +106,7 @@ def _header(settings, title, meta_rows, st):
     t = Table([[logo, company, meta]], colWidths=[27 * mm, 95 * mm, 60 * mm])
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                            ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                           ("LINEBELOW", (0, 0), (-1, 0), 1.2, BROWN)]))
+                           ("LINEBELOW", (0, 0), (-1, 0), 1.2, st["accent"])]))
     return t
 
 
@@ -175,7 +180,7 @@ def _items_table(items, supply, st):
     widths = [6, 50, 13, 19, 18, 23, 10, 20, 23]
     t = Table(data, colWidths=[w * mm for w in widths], repeatRows=1)
     t.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), BROWN), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BACKGROUND", (0, 0), (-1, 0), st["accent"]), ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LINEBELOW", (0, 1), (-1, -1), 0.4, LINE), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, BEIGE]),
         ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
@@ -199,8 +204,8 @@ def _totals_block(doc, st, extra_rows=()):
     for k, v in extra_rows:
         data.append([_p(k, st["rb"]), _p(v, st["rb"])])
     t = Table(data, colWidths=[38 * mm, 34 * mm])
-    t.setStyle(TableStyle([("LINEABOVE", (0, len(rows_)), (-1, len(rows_)), 1, BROWN),
-                           ("LINEBELOW", (0, len(rows_)), (-1, len(rows_)), 1, BROWN),
+    t.setStyle(TableStyle([("LINEABOVE", (0, len(rows_)), (-1, len(rows_)), 1, st["accent"]),
+                           ("LINEBELOW", (0, len(rows_)), (-1, len(rows_)), 1, st["accent"]),
                            ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]))
     return t
 
@@ -272,7 +277,7 @@ def _sign_block(settings, st, left):
 
 def document_pdf(kind, doc, settings, tax_summary):
     """kind: estimate | invoice"""
-    st = _styles()
+    st = _styles(_accent(settings))
     is_inv = kind == "invoice"
     title = "TAX INVOICE" if is_inv else "QUOTATION / ESTIMATE"
     if is_inv and doc["status"] == "cancelled":
@@ -323,7 +328,7 @@ def document_pdf(kind, doc, settings, tax_summary):
 
 
 def receipt_pdf(p, settings):
-    st = _styles()
+    st = _styles(_accent(settings))
     meta = [("Receipt No", p["receipt_no"]), ("Date", _dt(p["paid_at"])), ("Received by", p.get("created_by_name"))]
     title = "PAYMENT RECEIPT" + (" (VOID)" if p["is_void"] else "")
     against = p.get("invoice_number") or p.get("estimate_number") or "-"

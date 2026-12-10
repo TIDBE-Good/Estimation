@@ -233,7 +233,6 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
   let carry = {};               // said before the product was known ("18 mm plywood" → 18 mm once the product is chosen)
   let nextSay = "";             // said before the next question ("Which plywood? Commercial, Waterproof…")
   let resume = false;           // after "change the mobile number": back to the first question still open
-  let askedFirst = false;
   const normText = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
   const currentProduct = () => Object.fromEntries(PROD_KEYS.map((k) => [k, data[k] || ""]));
   const hasCurrent = () => !!(data.req_product || data.req_product_type);
@@ -324,7 +323,6 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     const pos = Math.max(0, act.indexOf(s));
     const pct = Math.round((pos / act.length) * 100);
     const choices = s.choices ? s.choices(data) : [];
-    const firstQ = pos === 0 && !Object.keys(data).some((k) => CUSTOMER_KEYS.includes(k) && data[k]);
     const filled = CUSTOMER_KEYS.filter((k) => k !== s.key && data[k] && autoFilled.has(k));
     box.innerHTML = `
       <div class="small muted" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -338,9 +336,6 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       <div style="height:6px;border-radius:6px;background:var(--surface-3);margin:8px 0 16px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--primary)"></div></div>
       <h2 style="margin:0 0 4px">${esc(qOf(s))}</h2>
       <div class="ta muted" lang="ta" style="margin-bottom:14px">${esc(s.ta)}</div>
-      ${firstQ && speechSupported() ? `<div class="vw-tip small">${icon("sparkles")}<span><b>Say it all at once if you like</b> — for example
-        “Ravi Kumar, 98422 12578, Gandhi Road Madurai, 10 sheets 18 mm commercial plywood 8 by 4”. I will fill every answer and ask only what is missing.
-        <span class="ta" lang="ta">எல்லாவற்றையும் ஒரே முறையில் சொல்லலாம்.</span></span></div>` : ""}
       ${filled.length ? `<div class="vw-got small">${icon("check")}<span>Got from what you said: ${filled.map((k) => `<b>${esc(STEPS[stepOf(k)].label)}</b> ${esc(k === "phone" ? brain.spacedDigits(data[k]) : data[k])}`).join(" · ")}</span></div>` : ""}
       <button class="mic-big" data-mic aria-label="Speak the answer">${icon("mic")}</button>
       <div class="center small muted" data-status role="status">${speechSupported() ? "" : "Voice works in Chrome or Edge — type the answer below."}</div>
@@ -429,10 +424,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
 
   function ask(prefix = "", instead = "") {
     status(talk ? "Asking…" : "");
-    let extra = "";
-    if (!askedFirst && STEPS[i].key === "name" && speechSupported()) extra = ta() ? " எல்லாவற்றையும் ஒரே முறையில் சொல்லலாம்." : " You can also tell me everything at once.";
-    askedFirst = true;
-    say(prefix + (instead || spoken(STEPS[i], extra)), () => { if (autoMic) listen(); else status("Tap the mic and answer, or type."); });
+    say(prefix + (instead || spoken(STEPS[i])),() => { if (autoMic) listen(); else status("Tap the mic and answer, or type."); });
   }
 
   function listen() {
@@ -632,7 +624,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     if (c.cmd === "restart") {
       Object.keys(data).forEach((k) => delete data[k]);
       data.state = "Tamil Nadu";
-      products.length = 0; queue = []; ticked = []; answered.clear(); autoFilled.clear(); toSummary = false; askedFirst = true;
+      products.length = 0; queue = []; ticked = []; answered.clear(); autoFilled.clear(); toSummary = false;
       return show(0, { prefix: talk ? (ta() ? "சரி, முதலில் இருந்து. " : "Okay, starting again. ") : "" });
     }
     if (c.cmd === "next") return data[s.key] ? accept(data[s.key]) : retry(`${s.label} is needed`);

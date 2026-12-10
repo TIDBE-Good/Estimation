@@ -19,7 +19,7 @@ export async function render(ctx) {
       <div class="field"><label for="pl-q">Search</label><input class="input" id="pl-q" data-q type="search" placeholder="Product name"></div>
       <label class="check"><input type="checkbox" data-unset> Only “price not set”</label>
     </div>
-    <div class="table-wrap"><table class="table" data-table><thead><tr><th>Product / option</th><th>Rule</th><th class="num">Price ₹</th><th class="num">Min ₹</th><th class="num">Max ₹</th><th class="num">GST</th></tr></thead><tbody></tbody></table></div>
+    <div class="table-wrap"><table class="table price-table" data-table><thead><tr><th>Product / option</th><th>Rule</th><th class="num">Price ₹</th><th class="num">Min ₹</th><th class="num">Max ₹</th><th class="num">GST</th></tr></thead><tbody></tbody></table></div>
     <div class="sticky-bar"><div class="total"><span data-count>No changes</span><small>Prices exclude GST</small></div><button class="btn btn-primary btn-lg" data-save disabled>${icon("check")} Save all prices</button></div>`;
   if (!root.isConnected) return; // the person already moved to another page while this one was loading
   document.body.classList.add("has-sticky");
@@ -32,11 +32,11 @@ export async function render(ctx) {
       (!unset || (p.variants.length ? p.variants.some((v) => v.price == null && p.price == null) : p.price == null && p.max_price == null)));
     tbody.innerHTML = rows.map((p) => `
       <tr data-p="${p.id}" style="${p.is_active ? "" : "opacity:.55"}"><td><b>${esc(p.name)}</b><div class="tiny muted">${esc(p.category)} · ${BL[p.pricing_basis]}${p.variants.length ? " · default for options" : ""}</div></td>
-        <td><select class="input" data-f="price_mode" style="min-width:110px"><option value="fixed" ${p.price_mode === "fixed" ? "selected" : ""}>Fixed</option><option value="range" ${p.price_mode === "range" ? "selected" : ""}>Range</option></select></td>
-        <td class="num">${inp(p.price, 'data-f="price"')}</td><td class="num">${inp(p.min_price, 'data-f="min_price"')}</td><td class="num">${inp(p.max_price, 'data-f="max_price"')}</td>
-        <td class="num"><select class="input" data-f="gst_rate">${meta.gst_rates.map((r) => `<option value="${r}" ${Number(p.gst_rate) === r ? "selected" : ""}>${r}%</option>`).join("")}</select></td></tr>
+        <td data-label="Rule"><select class="input" data-f="price_mode" style="min-width:110px"><option value="fixed" ${p.price_mode === "fixed" ? "selected" : ""}>Fixed</option><option value="range" ${p.price_mode === "range" ? "selected" : ""}>Range</option></select></td>
+        <td class="num" data-label="Price ₹">${inp(p.price, 'data-f="price"')}</td><td class="num" data-label="Min ₹">${inp(p.min_price, 'data-f="min_price"')}</td><td class="num" data-label="Max ₹">${inp(p.max_price, 'data-f="max_price"')}</td>
+        <td class="num" data-label="GST"><select class="input" data-f="gst_rate">${meta.gst_rates.map((r) => `<option value="${r}" ${Number(p.gst_rate) === r ? "selected" : ""}>${r}%</option>`).join("")}</select></td></tr>
       ${p.variants.map((v) => `<tr data-p="${p.id}" data-v="${v.id}"><td style="padding-left:28px">↳ ${esc(v.name)}</td><td></td>
-        <td class="num">${inp(v.price, 'data-f="price"')}</td><td class="num">${inp(v.min_price, 'data-f="min_price"')}</td><td class="num">${inp(v.max_price, 'data-f="max_price"')}</td><td></td></tr>`).join("")}`).join("")
+        <td class="num" data-label="Price ₹">${inp(v.price, 'data-f="price"')}</td><td class="num" data-label="Min ₹">${inp(v.min_price, 'data-f="min_price"')}</td><td class="num" data-label="Max ₹">${inp(v.max_price, 'data-f="max_price"')}</td><td></td></tr>`).join("")}`).join("")
       || `<tr><td colspan="6" class="center muted">Nothing to show</td></tr>`;
   };
   // one listener for the whole table (hundreds of boxes) instead of one per box: much lighter on phones

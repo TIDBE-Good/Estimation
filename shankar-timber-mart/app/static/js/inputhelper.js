@@ -163,6 +163,14 @@ export function initInputHelper() {
       hide();
     }, 120);
   });
-  window.addEventListener("scroll", () => target && place(), true);
-  window.addEventListener("resize", () => target && place());
+  // re-place the mic/pen pill at most once per frame while scrolling (passive: never delays the scroll itself)
+  let queued = false;
+  const follow = () => {
+    if (!target || queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; if (target) place(); });
+  };
+  window.addEventListener("scroll", follow, { capture: true, passive: true });
+  window.addEventListener("resize", follow, { passive: true });
+  window.visualViewport?.addEventListener("resize", follow, { passive: true });
 }

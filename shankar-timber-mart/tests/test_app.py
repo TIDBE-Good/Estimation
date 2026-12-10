@@ -175,7 +175,15 @@ def test_login_logout_and_csrf(app):
     assert c.get("/api/customers").status_code == 401
 
 
-def test_login_lockout(app):
+def test_login_lockout_off_by_default(app):
+    c = Client(app)
+    for _ in range(6):
+        assert c.login("admin", "bad-password1").status_code == 401
+    assert c.login("admin", "Admin@123").status_code == 200  # no waiting after wrong passwords
+
+
+def test_login_lockout_when_enabled(app, monkeypatch):
+    monkeypatch.setenv("LOGIN_LOCKOUT", "1")
     c = Client(app)
     for _ in range(5):
         assert c.login("admin", "bad-password1").status_code == 401
@@ -726,7 +734,7 @@ def test_numbering_resets_by_financial_year(admin):
 def test_spa_and_security_headers(app):
     c = app.test_client()
     r = c.get("/")
-    assert r.status_code == 200 and b"Shankar Timber Mart" in r.data
+    assert r.status_code == 200 and b"<title>SHANKAR TIMBER MART</title>" in r.data and b'data-palette="teak"' in r.data
     assert "default-src 'self'" in r.headers["Content-Security-Policy"]
     assert c.get("/api/health").get_json()["ok"] is True
     assert c.get("/api/nope").status_code in (401, 404)
@@ -798,3 +806,118 @@ def test_ai_assistant_staff_scope_and_learning(admin, app):
     assert admin.req("post", "/api/agent/teach", {"text": q, "intent": "delete_all"}).status_code == 400
     ins = emp.ok("get", "/api/agent/insights")
     assert ins["items"] and ins["items"][0]["ask"]
+
+
+# ------------------------------------------------------------------ several companies, logos, colour themes
+PNG_1PX = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+           b"\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x35\x81\x84\x00\x00\x00\x00IEND\xaeB`\x82")
+
+
+def test_companies_settings_logo_and_theme(admin, app):
+    co = admin.ok("get", "/api/admin/companies")
+    assert len(co["companies"]) == 1 and co["companies"][0]["is_active"]
+    first = co["active_id"]
+    assert {t["key"] for t in co["themes"]} >= {"teak", "ocean", "forest"}
+    # add a second company: copies numbering/terms, not the identity of the first
+    r = admin.ok("post", "/api/admin/companies", {"company_name": "Sri Murugan Timbers", "theme": "ocean"})
+    second = r["company_id"]
+    assert r["active_id"] == first  # adding does not switch
+    s2 = admin.ok("get", f"/api/admin/settings?company={second}")
+    assert not s2["is_active"] and s2["settings"]["company_name"] == "Sri Murugan Timbers"
+    assert s2["settings"]["theme"] == "ocean" and s2["settings"]["phones"] == "" and s2["settings"]["gstin"] == ""
+    assert admin.req("post", "/api/admin/companies", {"company_name": "sri murugan timbers"}).status_code == 400
+    # edit the second company without touching the active one
+    body = {**s2["settings"], "city": "Erode", "invoice_prefix": "SMT", "theme": "forest"}
+    out = admin.ok("put", f"/api/admin/settings?company={second}", body)
+    assert out["settings"]["city"] == "Erode" and out["settings"]["theme"] == "forest"
+    assert admin.req("put", f"/api/admin/settings?company={second}", {**body, "theme": "neon"}).status_code == 400
+    assert admin.ok("get", "/api/meta")["settings"]["company_name"] == "SHANKAR TIMBER MART"
+    # each company has its own logo (kept in the database)
+    default_logo = admin.get(f"/api/logo?company={second}").data
+    r = admin.c.post(f"/api/admin/logo?company={second}", data={"logo": (__import__("io").BytesIO(PNG_1PX), "l.png")},
+                     headers={"X-CSRF-Token": admin.tok}, content_type="multipart/form-data")
+    assert r.status_code == 200, r.get_json()
+    assert admin.get(f"/api/logo?company={second}").data == PNG_1PX
+    assert admin.get(f"/api/logo?company={first}").data == default_logo
+    # switch: meta, public page and theme follow the active company
+    admin.ok("post", f"/api/admin/companies/{second}/activate")
+    meta = admin.ok("get", "/api/meta")
+    assert meta["settings"]["company_name"] == "Sri Murugan Timbers" and meta["settings"]["theme"] == "forest"
+    assert "companies" not in meta
+    assert admin.ok("get", "/api/public-meta")["company"]["theme"] == "forest"
+    assert admin.get("/api/logo").data == PNG_1PX
+    # the active company cannot be deleted; an unused inactive one can
+    assert admin.req("delete", f"/api/admin/companies/{second}").status_code == 400
+    third = admin.ok("post", "/api/admin/companies", {"company_name": "Third Co"})["company_id"]
+    admin.ok("delete", f"/api/admin/companies/{third}")
+    assert admin.req("get", f"/api/admin/settings?company={third}").status_code == 404
+
+
+def test_bills_numbered_and_printed_per_company(admin, app):
+    ids = set_prices(admin)
+    cust = new_customer(admin)
+    item = [{"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}]
+    first = admin.ok("get", "/api/admin/companies")["active_id"]
+    e1 = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": item})["estimate"]
+    second = admin.ok("post", "/api/admin/companies", {"company_name": "Second Co", "activate": True})["company_id"]
+    s2 = admin.ok("get", "/api/admin/settings")["settings"]
+    admin.ok("put", "/api/admin/settings", {**s2, "estimate_prefix": "SEC", "invoice_prefix": "SINV"})
+    e2 = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": item})["estimate"]
+    assert e1["company_id"] == first and e2["company_id"] == second
+    assert e1["number"].startswith("EST/") and e2["number"].startswith("SEC/") and e2["number"].endswith("/0001")
+    # an estimate of the first company becomes a bill of the first company, even while the second is active
+    inv1 = admin.ok("post", f"/api/estimates/{e1['id']}/convert", {"payment_method": "Cash", "payment_amount": 100})["invoice"]
+    assert inv1["company_id"] == first and inv1["number"].startswith("INV/") and inv1["company_name"] == "SHANKAR TIMBER MART"
+    assert all(p["company_id"] == first for p in inv1["payments"])
+    inv2 = admin.ok("post", f"/api/estimates/{e2['id']}/convert", {})["invoice"]
+    assert inv2["number"].startswith("SINV/") and inv2["number"].endswith("/0001")
+    for url in (f"/api/pdf/invoice/{inv1['id']}", f"/api/pdf/invoice/{inv2['id']}", f"/api/pdf/estimate/{e2['id']}"):
+        r = admin.get(url)
+        assert r.status_code == 200 and r.data[:4] == b"%PDF"
+    # a company with bills is kept
+    admin.ok("post", f"/api/admin/companies/{first}/activate")
+    assert admin.req("delete", f"/api/admin/companies/{second}").status_code == 400
+
+
+def test_old_single_company_settings_become_first_company(tmp_path, monkeypatch):
+    """An existing shop (settings key-value rows + logo file) upgrades to one company profile, numbering kept."""
+    import sqlite3
+    from app import bootstrap_database
+    db = tmp_path / "old.db"
+    bootstrap_database(str(db))
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM companies")
+    conn.execute("DELETE FROM settings")
+    conn.execute("INSERT INTO settings(key, value) VALUES ('company_name', 'OLD SHOP'), ('city', 'Salem'), "
+                 "('logo_file', 'logo.png')")
+    conn.execute("INSERT INTO counters(name, fy, next_value) VALUES ('invoice', '26-27', 42), ('customer', 'ALL', 9)")
+    conn.commit()
+    conn.close()
+    up = tmp_path / "uploads"
+    up.mkdir()
+    (up / "logo.png").write_bytes(PNG_1PX)
+    bootstrap_database(str(db), upload_dir=str(up))
+    conn = sqlite3.connect(db)
+    rows_ = conn.execute("SELECT id, name, logo_mime FROM companies").fetchall()
+    assert len(rows_) == 1 and rows_[0][1] == "OLD SHOP" and rows_[0][2] == "image/png"
+    cid = rows_[0][0]
+    counters = dict(((n, f), v) for n, f, v in conn.execute("SELECT name, fy, next_value FROM counters"))
+    assert counters[(f"invoice#{cid}", "26-27")] == 42 and counters[("customer", "ALL")] == 9
+    assert conn.execute("SELECT value FROM settings WHERE key = 'active_company_id'").fetchone()[0] == str(cid)
+    conn.close()
+
+
+def test_active_company_env_locks_deployment(admin, app, monkeypatch):
+    second = admin.ok("post", "/api/admin/companies", {"company_name": "Skill Star Digital Solutions",
+                                                        "theme": "ocean"})["company_id"]
+    monkeypatch.setenv("ACTIVE_COMPANY", "skill star digital solutions")  # by name (any case) or by id
+    assert admin.ok("get", "/api/public-meta")["company"]["company_name"] == "Skill Star Digital Solutions"
+    page = admin.get("/").data
+    assert b"<title>Skill Star Digital Solutions</title>" in page and b'data-palette="ocean"' in page
+    assert admin.get("/manifest.webmanifest").get_json()["name"] == "Skill Star Digital Solutions"
+    co = admin.ok("get", "/api/admin/companies")
+    assert co["locked"] and co["active_id"] == second
+    first = next(c["id"] for c in co["companies"] if c["id"] != second)
+    assert admin.req("post", f"/api/admin/companies/{first}/activate").status_code == 409
+    monkeypatch.setenv("ACTIVE_COMPANY", "No Such Company")  # unknown: falls back to the normal active company
+    assert admin.ok("get", "/api/public-meta")["company"]["company_id"] == first

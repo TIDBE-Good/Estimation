@@ -5,13 +5,13 @@ import os
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 
 from . import assistant
-from .auth import audit, public_user
+from .auth import public_user
 from .customers import resolve_spoken_customer
-from .db import get_db, row, rows, tx
+from .db import get_db, rows
 from .documents import (PAYMENT_METHODS, estimate_response, invoice_response, load_estimate, load_invoice,
                         get_payment)
-from .pdf import document_pdf, logo_path, receipt_pdf
-from .settings_store import PUBLIC_KEYS, get_settings
+from .pdf import document_pdf, receipt_pdf
+from .settings_store import DEFAULT_LOGO, PUBLIC_KEYS, THEMES, get_logo, get_settings
 from .util import STATES, ApiError
 
 bp = Blueprint("api", __name__, url_prefix="/api")
@@ -27,22 +27,29 @@ def health():
 def public_meta():
     s = get_settings()
     return jsonify(company={k: s[k] for k in ("company_name", "company_tagline", "phones", "email", "website",
-                                              "address_line1", "city")},
+                                              "address_line1", "city", "theme", "company_id", "has_logo",
+                                              "logo_url")},
                    demo=current_app.config.get("DEMO_MODE", False))
 
 
 @bp.get("/logo")
 def logo():
-    s = get_settings()
-    p = logo_path(s)
-    resp = send_file(p, max_age=300)
-    return resp
+    """A company's logo (?company=<id>, default: the active company), or the built-in logo."""
+    conn = get_db()
+    found = get_logo(conn, request.args.get("company"))
+    if not found:
+        return send_file(DEFAULT_LOGO, max_age=60)
+    data, mime = found
+    return Response(data, mimetype=mime, headers={"Cache-Control": "private, max-age=60"})
 
 
 @bp.get("/meta")
 def meta():
     s = get_settings()
-    return jsonify(settings={k: s[k] for k in PUBLIC_KEYS if k in s}, states=[{"code": c, "name": n} for c, n in STATES],
+    return jsonify(settings={k: s[k] for k in PUBLIC_KEYS if k in s} | {k: s[k] for k in ("company_id", "has_logo",
+                                                                                          "logo_url")},
+                   themes=[{"key": k, "label": v[0], "label_ta": v[1], "color": v[2]} for k, v in THEMES.items()],
+                   states=[{"code": c, "name": n} for c, n in STATES],
                    payment_methods=PAYMENT_METHODS, user=public_user(g.user),
                    ai_engine="llm" if (os.environ.get("ANTHROPIC_API_KEY") and
                                        os.environ.get("AI_ASSISTANT_MODE", "rules").lower() == "llm") else "rules")
@@ -101,21 +108,27 @@ def assistant_parse():
     return jsonify(result)
 
 
+def _issuer(conn, doc):
+    """Settings (with logo) of the company that issued a document; the active company for older documents."""
+    s = get_settings(conn, doc.get("company_id"))
+    s["logo"] = get_logo(conn, s["company_id"])
+    return s
+
+
 @bp.get("/pdf/<kind>/<int:doc_id>")
 def pdf(kind, doc_id):
     conn = get_db()
-    s = get_settings(conn)
     if kind == "estimate":
         d = estimate_response(conn, load_estimate(conn, doc_id, include_deleted=True))
-        data = document_pdf("estimate", d, s, d["tax_summary"])
+        data = document_pdf("estimate", d, _issuer(conn, d), d["tax_summary"])
         name = f"Quotation_{d['number'].replace('/', '-')}.pdf"
     elif kind == "invoice":
         d = invoice_response(conn, load_invoice(conn, doc_id))
-        data = document_pdf("invoice", d, s, d["tax_summary"])
+        data = document_pdf("invoice", d, _issuer(conn, d), d["tax_summary"])
         name = f"Invoice_{d['number'].replace('/', '-')}.pdf"
     elif kind == "receipt":
         p = get_payment(doc_id).get_json()["payment"]
-        data = receipt_pdf(p, s)
+        data = receipt_pdf(p, _issuer(conn, p))
         name = f"Receipt_{p['receipt_no'].replace('/', '-')}.pdf"
     else:
         raise ApiError("Unknown document", status=404)

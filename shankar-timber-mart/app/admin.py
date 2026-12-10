@@ -7,11 +7,13 @@ import re
 import sqlite3
 import tempfile
 
-from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
+from flask import Blueprint, Response, g, jsonify, request, send_file
 
-from .auth import PERM_FIELDS, admin_required, audit, diff, hash_password, public_user, validate_password
+from .auth import PERM_FIELDS, audit, diff, hash_password, public_user, validate_password
 from .db import get_db, is_pg, row, rows, scalar, tx
-from .settings_store import DEFAULTS, get_settings, save_settings
+from .settings_store import (DEFAULTS, LOGO_MAX, PUBLIC_KEYS, THEMES, active_company_id, clear_cache, company_exists,
+                             create_company, get_settings, is_pinned, list_companies, logo_mime, save_settings,
+                             set_active_company, set_logo)
 from .util import (ApiError, D, clean_text, model_key, normalize_gstin, normalize_model_no, normalize_phone, now_str,
                    r2, resolve_state, to_bool)
 
@@ -472,23 +474,123 @@ def save_price_list():
     return jsonify(ok=True, changed=changed)
 
 
-# ------------------------------------------------------------------ settings
+# ------------------------------------------------------------------ companies & settings
+def _company_arg(conn, value=None):
+    """The company a settings request is about: ?company=<id> (or a JSON company_id), else the active one."""
+    raw = value if value is not None else request.args.get("company")
+    if raw in (None, ""):
+        return active_company_id(conn)
+    if not company_exists(conn, raw):
+        raise ApiError("Company not found", status=404)
+    return int(raw)
+
+
+COMPANY_IDENTITY_KEYS = ("company_tagline", "address_line1", "address_line2", "city", "pincode", "phones", "email",
+                         "website", "gstin", "pan", "bank_name", "bank_account_name", "bank_account_no", "bank_ifsc",
+                         "bank_branch", "upi_id")
+
+
+def _themes():
+    return [{"key": k, "label": v[0], "label_ta": v[1], "color": v[2]} for k, v in THEMES.items()]
+
+
+@bp.get("/companies")
+def companies_list():
+    conn = get_db()
+    return jsonify(companies=list_companies(conn), active_id=active_company_id(conn), themes=_themes(),
+                   locked=is_pinned(conn))
+
+
+@bp.post("/companies")
+def companies_create():
+    """Add a company. It starts as a copy of another company's settings (copy_from, default: the active one) with
+    the new name, so numbering / terms / bank fields are ready to adjust; the logo starts as the default logo."""
+    data = request.get_json(silent=True) or {}
+    conn = get_db()
+    name = clean_text(data.get("company_name") or data.get("name"), "company_name", required=True, max_len=100,
+                      label="Company name")
+    if scalar(conn, "SELECT COUNT(*) FROM companies WHERE LOWER(name) = LOWER(?)", (name,)):
+        raise ApiError("A company with this name already exists", field="company_name")
+    src = get_settings(conn, _company_arg(conn, data.get("copy_from")))
+    # tax, numbering, terms and state come from the source company; its own identity (address, GSTIN, bank) does not
+    values = {k: src[k] for k in DEFAULTS}
+    for k in COMPANY_IDENTITY_KEYS:
+        values[k] = ""
+    values["company_name"] = name
+    if data.get("theme") in THEMES:
+        values["theme"] = data["theme"]
+    with tx(conn):
+        cid = create_company(conn, values)
+        if to_bool(data.get("activate")):
+            set_active_company(conn, cid)
+        audit("company_create", "company", cid, f"Added company {name}", conn=conn)
+    return jsonify(company_id=cid, companies=list_companies(conn), active_id=active_company_id(conn)), 201
+
+
+@bp.post("/companies/<int:cid>/activate")
+def companies_activate(cid):
+    conn = get_db()
+    if not company_exists(conn, cid):
+        raise ApiError("Company not found", status=404)
+    if is_pinned(conn) and cid != active_company_id(conn):
+        raise ApiError("This installation is locked to one company (ACTIVE_COMPANY setting on the server); "
+                       "it cannot be switched here", status=409)
+    name = get_settings(conn, cid)["company_name"]
+    with tx(conn):
+        set_active_company(conn, cid)
+        audit("company_switch", "company", cid, f"Switched the active company to {name}", conn=conn)
+    s = get_settings(conn)
+    return jsonify(companies=list_companies(conn), active_id=cid,
+                   settings={k: s[k] for k in PUBLIC_KEYS if k in s} | {"company_id": cid, "has_logo": s["has_logo"],
+                                                                        "logo_url": s["logo_url"]})
+
+
+@bp.delete("/companies/<int:cid>")
+def companies_delete(cid):
+    conn = get_db()
+    if not company_exists(conn, cid):
+        raise ApiError("Company not found", status=404)
+    if scalar(conn, "SELECT COUNT(*) FROM companies") <= 1:
+        raise ApiError("This is the only company; it cannot be deleted")
+    if cid == active_company_id(conn):
+        raise ApiError("Switch to another company first; the active company cannot be deleted")
+    used = sum(scalar(conn, f"SELECT COUNT(*) FROM {t} WHERE company_id = ?", (cid,)) or 0
+               for t in ("estimates", "invoices", "payments"))
+    if used:
+        raise ApiError(f"This company has {used} estimate(s), bill(s) or receipt(s); it is kept so they can still "
+                       "be printed with its details")
+    name = get_settings(conn, cid)["company_name"]
+    with tx(conn):
+        conn.execute("DELETE FROM companies WHERE id = ?", (cid,))
+        conn.execute("DELETE FROM counters WHERE name LIKE ?", (f"%#{cid}",))
+        clear_cache()
+        audit("company_delete", "company", cid, f"Deleted company {name}", conn=conn)
+    return jsonify(ok=True, companies=list_companies(conn), active_id=active_company_id(conn))
+
+
 @bp.get("/settings")
 def get_all_settings():
-    return jsonify(settings=get_settings())
+    conn = get_db()
+    cid = _company_arg(conn)
+    return jsonify(settings=get_settings(conn, cid), company_id=cid, is_active=cid == active_company_id(conn),
+                   themes=_themes())
 
 
 @bp.put("/settings")
 def put_settings():
     data = request.get_json(silent=True) or {}
     conn = get_db()
-    before = get_settings(conn)
+    cid = _company_arg(conn, request.args.get("company") or data.get("company_id"))
+    before = get_settings(conn, cid)
     new = dict(before)
     for k in DEFAULTS:
-        if k in data and k != "logo_file":
+        if k in data:
             new[k] = clean_text(data[k], k, max_len=2000 if "terms" in k else 200)
     new["company_name"] = clean_text(new["company_name"], "company_name", required=True, max_len=100,
                                      label="Company name")
+    if scalar(conn, "SELECT COUNT(*) FROM companies WHERE LOWER(name) = LOWER(?) AND id <> ?",
+              (new["company_name"], cid)):
+        raise ApiError("Another company already has this name", field="company_name")
     new["phones"] = re.sub(r"\s*,\s*", ", ", new["phones"].strip().strip(","))
     if not re.fullmatch(r"[\d ,+\-]*", new["phones"]):
         raise ApiError("Phone numbers can contain only numbers (separate two numbers with a comma)", field="phones")
@@ -517,52 +619,46 @@ def put_settings():
     if gst not in GST_RATES:
         raise ApiError("Default GST rate not allowed", field="default_gst_rate")
     new["default_gst_rate"] = f"{gst:g}"
+    if new["theme"] not in THEMES:
+        raise ApiError("Choose one of the colour themes", field="theme")
     changes = diff(before, new, list(DEFAULTS.keys()))
     with tx(conn):
-        save_settings(conn, new)
+        save_settings(conn, new, cid)
         if changes:
-            audit("settings_update", "settings", None, "Updated company settings", changes, conn=conn)
-    return jsonify(settings=get_settings(conn))
+            audit("settings_update", "settings", cid, f"Updated company settings: {new['company_name']}", changes,
+                  conn=conn)
+    return jsonify(settings=get_settings(conn, cid), company_id=cid, is_active=cid == active_company_id(conn))
 
 
 @bp.post("/logo")
 def upload_logo():
+    conn = get_db()
+    cid = _company_arg(conn)
     f = request.files.get("logo")
     if not f:
         raise ApiError("Choose an image file")
-    raw = f.read(2 * 1024 * 1024 + 1)
-    if len(raw) > 2 * 1024 * 1024:
+    raw = f.read(LOGO_MAX + 1)
+    if len(raw) > LOGO_MAX:
         raise ApiError("Logo must be under 2 MB")
-    if raw[:8] == b"\x89PNG\r\n\x1a\n":
-        ext = "png"
-    elif raw[:3] == b"\xff\xd8\xff":
-        ext = "jpg"
-    else:
+    mime = logo_mime(raw)
+    if not mime:
         raise ApiError("Logo must be a PNG or JPG image")
-    folder = current_app.config["UPLOAD_DIR"]
-    os.makedirs(folder, exist_ok=True)
-    name = f"logo.{ext}"
-    for old in ("logo.png", "logo.jpg"):
-        try:
-            os.remove(os.path.join(folder, old))
-        except FileNotFoundError:
-            pass
-    with open(os.path.join(folder, name), "wb") as out:
-        out.write(raw)
-    conn = get_db()
     with tx(conn):
-        save_settings(conn, {"logo_file": name})
-        audit("settings_update", "settings", None, "Uploaded new logo", conn=conn)
-    return jsonify(ok=True)
+        set_logo(conn, cid, raw, mime)
+        audit("settings_update", "settings", cid, f"Uploaded new logo: {get_settings(conn, cid)['company_name']}",
+              conn=conn)
+    return jsonify(ok=True, company_id=cid)
 
 
 @bp.delete("/logo")
 def reset_logo():
     conn = get_db()
+    cid = _company_arg(conn)
     with tx(conn):
-        save_settings(conn, {"logo_file": ""})
-        audit("settings_update", "settings", None, "Reset logo to default", conn=conn)
-    return jsonify(ok=True)
+        set_logo(conn, cid, None)
+        audit("settings_update", "settings", cid, f"Reset logo to default: {get_settings(conn, cid)['company_name']}",
+              conn=conn)
+    return jsonify(ok=True, company_id=cid)
 
 
 # ------------------------------------------------------------------ audit / trash
@@ -639,17 +735,17 @@ EXPORTS = {
     "products": "SELECT c.name AS category, p.name, p.model_no, p.subcategory, p.unit, p.pricing_basis, p.price_mode, p.price,"
                 " p.min_price, p.max_price, p.hsn, p.gst_rate, p.is_active FROM products p JOIN categories c"
                 " ON c.id = p.category_id ORDER BY c.sort_order, p.sort_order",
-    "estimates": "SELECT number, estimate_date, bill_name, bill_phone, bill_gstin, place_state, subtotal,"
+    "estimates": "SELECT (SELECT name FROM companies WHERE id = estimates.company_id) AS company, number, estimate_date, bill_name, bill_phone, bill_gstin, place_state, subtotal,"
                  " discount_amount, taxable_amount, cgst, sgst, igst, round_off, grand_total, status FROM estimates"
                  " WHERE is_deleted = 0 ORDER BY id",
-    "invoices": "SELECT number, invoice_date, invoice_time, bill_name, bill_phone, bill_gstin, place_state,"
+    "invoices": "SELECT (SELECT name FROM companies WHERE id = invoices.company_id) AS company, number, invoice_date, invoice_time, bill_name, bill_phone, bill_gstin, place_state,"
                 " supply_type, taxable_amount, cgst, sgst, igst, round_off, grand_total, amount_paid, balance, status,"
                 " due_date FROM invoices ORDER BY id",
     "invoice_items": "SELECT i.number AS invoice, i.invoice_date, d.line_no, d.name, d.variant_name, d.hsn, d.qty,"
                      " d.unit, d.measure, d.pricing_basis, d.rate, d.gross, d.discount, d.taxable, d.gst_rate, d.cgst,"
                      " d.sgst, d.igst, d.total FROM doc_items d JOIN invoices i ON d.doc_type = 'invoice'"
                      " AND d.doc_id = i.id ORDER BY i.id, d.line_no",
-    "payments": "SELECT p.receipt_no, p.paid_at, c.name AS customer, i.number AS invoice, e.number AS estimate,"
+    "payments": "SELECT (SELECT name FROM companies WHERE id = p.company_id) AS company, p.receipt_no, p.paid_at, c.name AS customer, i.number AS invoice, e.number AS estimate,"
                 " p.method, p.reference, p.amount, CASE WHEN p.is_void = 1 THEN 'void' ELSE 'valid' END AS status"
                 " FROM payments p JOIN customers c ON c.id = p.customer_id LEFT JOIN invoices i ON i.id = p.invoice_id"
                 " LEFT JOIN estimates e ON e.id = p.estimate_id ORDER BY p.id",

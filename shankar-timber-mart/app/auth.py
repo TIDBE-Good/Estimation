@@ -1,5 +1,6 @@
 """Authentication, sessions, CSRF, role/permission checks and the audit trail."""
 import json
+import os
 import secrets
 import time
 from datetime import timedelta
@@ -162,14 +163,17 @@ def login():
     if not password:
         raise ApiError("Please enter your password", field="password")
     conn = get_db()
-    since = (now() - timedelta(minutes=LOCK_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
-    fails = scalar(conn, "SELECT COUNT(*) FROM login_attempts WHERE username = ? COLLATE NOCASE AND success = 0"
-                         " AND created_at >= ?", (username, since))
-    ip_fails = scalar(conn, "SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND success = 0 AND created_at >= ?",
-                      (request.remote_addr or "", since))
-    if fails >= MAX_FAILS or ip_fails >= MAX_FAILS * 4:
-        raise ApiError(f"Too many wrong attempts. Please wait {LOCK_MINUTES} minutes and try again.",
-                       status=429, code="locked")
+    # Locking out after wrong passwords is OFF unless LOGIN_LOCKOUT=1 is set on the server
+    # (wrong attempts are still refused and recorded either way).
+    if os.environ.get("LOGIN_LOCKOUT", "0") == "1":
+        since = (now() - timedelta(minutes=LOCK_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+        fails = scalar(conn, "SELECT COUNT(*) FROM login_attempts WHERE username = ? COLLATE NOCASE AND success = 0"
+                             " AND created_at >= ?", (username, since))
+        ip_fails = scalar(conn, "SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND success = 0 AND created_at >= ?",
+                          (request.remote_addr or "", since))
+        if fails >= MAX_FAILS or ip_fails >= MAX_FAILS * 4:
+            raise ApiError(f"Too many wrong attempts. Please wait {LOCK_MINUTES} minutes and try again.",
+                           status=429, code="locked")
     u = row(conn, "SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username,))
     ok = bool(u) and check_password_hash(u["password_hash"], password)
     success = ok and bool(u["is_active"])

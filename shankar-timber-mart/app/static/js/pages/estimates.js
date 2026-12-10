@@ -56,7 +56,7 @@ async function renderView(ctx) {
       <div class="send-btns">${pdfButtonsHTML()}</div></div>` : ""}
     ${e.status === "converted" ? `<div class="info-box" style="margin-bottom:14px">${icon("ok")} Billed as <a href="#/invoices/${e.invoice_id}"><b>${esc(e.invoice_number)}</b></a></div>` : ""}
     ${e.status === "open" && e.expired ? `<div class="banner warn">${icon("clock")}<span>This estimate expired on ${fdate(e.valid_until)}. ${isAdmin() ? "" : "Press Edit and Save to refresh prices before billing."}</span></div>` : ""}
-    <div class="btn-row" style="margin-bottom:14px">
+    <div class="btn-row doc-actions" style="margin-bottom:14px">
       ${e.can_convert ? `<button class="btn btn-success btn-lg" data-convert>${icon("receipt")} ${L("convert")}</button>` : ""}
       ${e.can_receive_advance ? `<button class="btn btn-lg" data-adv>${icon("wallet")} Receive advance</button>` : ""}
       ${e.can_edit ? `<a class="btn" href="#/estimates/${e.id}/edit">${icon("edit")} ${L("edit")}</a>` : ""}

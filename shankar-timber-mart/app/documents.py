@@ -36,7 +36,7 @@ def _money(v):
     return f2(v) if isinstance(v, Decimal) else v
 
 
-def build_document(conn, data, user, customer_optional=False):
+def build_document(conn, data, user, customer_optional=False, company_id=None):
     """Validate + price + tax a draft. Returns dict with customer, lines (Decimal), totals.
     customer_optional: only for price previews of a customer who is not saved yet (place of supply then comes
     from place_state / place_state_code, or the shop's own state)."""
@@ -53,7 +53,7 @@ def build_document(conn, data, user, customer_optional=False):
     if len(items) > 200:
         raise ApiError("Too many items in one document (max 200)", field="items")
     lines = [build_line(conn, it, user, i + 1) for i, it in enumerate(items)]
-    settings = get_settings(conn)
+    settings = get_settings(conn, company_id)  # the issuing company decides CGST+SGST vs IGST and rounding
     fallback_code = customer["state_code"] if customer else (None if data.get("place_state") else settings["state_code"])
     place_name, place_code = resolve_state(data.get("place_state"), data.get("place_state_code") or fallback_code)
     supply = "intra" if place_code == settings["state_code"] else "inter"
@@ -99,7 +99,8 @@ def advance_total(conn, eid):
 def load_estimate(conn, eid, include_deleted=False):
     where, params = doc_scope("e")
     e = row(conn, f"""SELECT e.*, u.full_name AS created_by_name, c.code AS customer_code, c.email AS customer_email,
-                      c.whatsapp AS customer_whatsapp, i.number AS invoice_number
+                      c.whatsapp AS customer_whatsapp, i.number AS invoice_number,
+                      (SELECT name FROM companies WHERE id = e.company_id) AS company_name
                       FROM estimates e JOIN customers c ON c.id = e.customer_id
                       LEFT JOIN users u ON u.id = e.created_by LEFT JOIN invoices i ON i.id = e.invoice_id
                       WHERE e.id = ? AND {where}""", [eid] + params)
@@ -111,13 +112,22 @@ def load_estimate(conn, eid, include_deleted=False):
 def load_invoice(conn, iid):
     where, params = doc_scope("i")
     inv = row(conn, f"""SELECT i.*, u.full_name AS created_by_name, c.code AS customer_code, c.email AS customer_email,
-                        c.whatsapp AS customer_whatsapp, e.number AS estimate_number
+                        c.whatsapp AS customer_whatsapp, e.number AS estimate_number,
+                        (SELECT name FROM companies WHERE id = i.company_id) AS company_name
                         FROM invoices i JOIN customers c ON c.id = i.customer_id
                         LEFT JOIN users u ON u.id = i.created_by LEFT JOIN estimates e ON e.id = i.estimate_id
                         WHERE i.id = ? AND {where}""", [iid] + params)
     if not inv:
         raise ApiError("Invoice not found", status=404)
     return inv
+
+
+def issuer_id(conn, doc):
+    """The company that issued a document; documents from before company profiles belong to the active one."""
+    cid = doc.get("company_id")
+    if cid and scalar(conn, "SELECT 1 FROM companies WHERE id = ?", (cid,)):
+        return cid
+    return get_settings(conn)["company_id"]
 
 
 def recompute_invoice(conn, iid):
@@ -302,13 +312,15 @@ def create_estimate():
     settings = get_settings(conn)
     hdr = _estimate_header(conn, data, doc, settings)
     with tx(conn):
-        number = next_number(conn, "estimate", hdr["estimate_date"])
+        company_id = settings["company_id"]  # issued under the active company
+        number = next_number(conn, "estimate", hdr["estimate_date"], company_id)
         ts = now_str()
         cols = list(hdr.keys())
         eid = conn.execute(
-            f"INSERT INTO estimates(number, status, estimate_time, client_token, created_by, created_at, "
-            f"{', '.join(cols)}) VALUES (?, 'open', ?, ?, ?, ?, {', '.join('?' for _ in cols)})",
-            [number, parse_time(data.get("estimate_time")), token, g.user["id"], ts] + [hdr[c] for c in cols]
+            f"INSERT INTO estimates(number, status, estimate_time, client_token, created_by, created_at, company_id, "
+            f"{', '.join(cols)}) VALUES (?, 'open', ?, ?, ?, ?, ?, {', '.join('?' for _ in cols)})",
+            [number, parse_time(data.get("estimate_time")), token, g.user["id"], ts, company_id]
+            + [hdr[c] for c in cols]
         ).lastrowid
         insert_items(conn, "estimate", eid, doc["lines"])
         audit("estimate_create", "estimate", eid,
@@ -331,8 +343,8 @@ def update_estimate(eid):
         raise ApiError("Only open estimates can be edited", status=409)
     if g.user["role"] != "admin" and e["created_by"] != g.user["id"]:
         raise ApiError("You can only edit your own estimates", status=403)
-    doc = build_document(conn, data, g.user)
-    hdr = _estimate_header(conn, data, doc, get_settings(conn), existing=e)
+    doc = build_document(conn, data, g.user, company_id=e.get("company_id"))
+    hdr = _estimate_header(conn, data, doc, get_settings(conn, e.get("company_id")), existing=e)
     adv = advance_total(conn, eid)
     if adv > hdr["grand_total"] + 0.001:
         raise ApiError(f"Advance received (₹{adv:.2f}) is more than the new total", status=409)
@@ -412,11 +424,13 @@ def estimate_advance(eid):
     with tx(conn):
         bal = r2(Decimal(str(e["grand_total"])) - Decimal(str(advance_total(conn, eid))))
         amount, method, ref, notes, paid_at = _validate_payment_input(data, bal)
-        rno = next_number(conn, "receipt", paid_at[:10])
+        cid = issuer_id(conn, e)
+        rno = next_number(conn, "receipt", paid_at[:10], cid)
         pid = conn.execute("""INSERT INTO payments(receipt_no, estimate_id, customer_id, amount, method, reference,
-                              paid_at, notes, client_token, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                              paid_at, notes, client_token, created_by, created_at, company_id)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (rno, eid, e["customer_id"], f2(amount), method, ref, paid_at, notes, token,
-                            g.user["id"], now_str())).lastrowid
+                            g.user["id"], now_str(), cid)).lastrowid
         audit("payment_create", "payment", pid, f"Advance {rno} ₹{amount:.2f} ({method}) on {e['number']}", conn=conn)
     return jsonify(estimate=estimate_response(conn, load_estimate(conn, eid)), payment_id=pid), 201
 
@@ -435,7 +449,7 @@ def convert_estimate(eid):
     if g.user["role"] != "admin" and e["valid_until"] and e["valid_until"] < today_str():
         raise ApiError("This estimate has expired. Open it, press Edit and save again to refresh prices.",
                        status=409, code="expired")
-    settings = get_settings(conn)
+    settings = get_settings(conn, e.get("company_id"))
     inv_date = parse_date(data.get("invoice_date") or today_str(), "invoice_date")
     if inv_date > today_str():
         raise ApiError("Invoice date cannot be in the future", field="invoice_date")
@@ -473,29 +487,32 @@ def convert_estimate(eid):
             raise ApiError("Advance received is more than the estimate total", status=409)
         if pay_now > grand - adv:
             raise ApiError(f"Payment cannot be more than the balance ₹{grand - adv:.2f}", field="payment_amount")
-        number = next_number(conn, "invoice", inv_date)
+        cid = issuer_id(conn, e)  # the bill is issued by the company that gave the estimate
+        number = next_number(conn, "invoice", inv_date, cid)
         ts = now_str()
         iid = conn.execute(
             f"""INSERT INTO invoices(number, estimate_id, customer_id, invoice_date, invoice_time, purchase_date,
                 due_date, payment_method, supply_type, place_state, place_state_code, bill_name, bill_phone,
                 bill_gstin, billing_address, delivery_address, {', '.join(TOTAL_COLS)}, amount_paid, balance, status,
-                notes, client_token, created_by, created_at)
-                VALUES ({', '.join('?' for _ in range(16 + len(TOTAL_COLS)))}, 0, ?, 'unpaid', ?, ?, ?, ?)""",
+                notes, client_token, created_by, created_at, company_id)
+                VALUES ({', '.join('?' for _ in range(16 + len(TOTAL_COLS)))}, 0, ?, 'unpaid', ?, ?, ?, ?, ?)""",
             [number, eid, e["customer_id"], inv_date, inv_time, purchase_date, due_date, method, e["supply_type"],
              e["place_state"], e["place_state_code"], customer["name"], customer["phone"], customer["gstin"] or "",
-             billing, delivery] + [e[c] for c in TOTAL_COLS] + [e["grand_total"], notes, token, g.user["id"], ts]
+             billing, delivery] + [e[c] for c in TOTAL_COLS] + [e["grand_total"], notes, token, g.user["id"], ts,
+                                                                 cid]
         ).lastrowid
         items = rows(conn, "SELECT * FROM doc_items WHERE doc_type = 'estimate' AND doc_id = ? ORDER BY line_no",
                      (eid,))
         insert_items(conn, "invoice", iid, items)
         conn.execute("UPDATE payments SET invoice_id = ? WHERE estimate_id = ? AND invoice_id IS NULL", (iid, eid))
         if pay_now > 0:
-            rno = next_number(conn, "receipt", inv_date)
+            rno = next_number(conn, "receipt", inv_date, cid)
             conn.execute("""INSERT INTO payments(receipt_no, invoice_id, estimate_id, customer_id, amount, method,
-                            reference, paid_at, notes, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                            reference, paid_at, notes, created_by, created_at, company_id)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                          (rno, iid, eid, e["customer_id"], f2(pay_now), "Cash" if method == "Credit" else method,
                           clean_text(data.get("payment_reference"), "payment_reference", max_len=80),
-                          f"{inv_date} {inv_time}", "Paid at billing", g.user["id"], ts))
+                          f"{inv_date} {inv_time}", "Paid at billing", g.user["id"], ts, cid))
         conn.execute("UPDATE estimates SET status = 'converted', invoice_id = ?, updated_by = ?, updated_at = ? "
                      "WHERE id = ?", (iid, g.user["id"], ts, eid))
         recompute_invoice(conn, iid)
@@ -623,12 +640,13 @@ def invoice_payment(iid):
         amount, method, ref, notes, paid_at = _validate_payment_input(data, bal)
         if paid_at[:10] < inv["invoice_date"]:
             raise ApiError("Payment date cannot be before the invoice date", field="paid_date")
-        rno = next_number(conn, "receipt", paid_at[:10])
+        cid = issuer_id(conn, inv)
+        rno = next_number(conn, "receipt", paid_at[:10], cid)
         pid = conn.execute("""INSERT INTO payments(receipt_no, invoice_id, estimate_id, customer_id, amount, method,
-                              reference, paid_at, notes, client_token, created_by, created_at)
-                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              reference, paid_at, notes, client_token, created_by, created_at, company_id)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (rno, iid, inv["estimate_id"], inv["customer_id"], f2(amount), method, ref, paid_at, notes,
-                            token, g.user["id"], now_str())).lastrowid
+                            token, g.user["id"], now_str(), cid)).lastrowid
         recompute_invoice(conn, iid)
         audit("payment_create", "payment", pid, f"Receipt {rno} ₹{amount:.2f} ({method}) for {inv['number']}",
               conn=conn)
@@ -698,7 +716,8 @@ def get_payment(pid):
     conn = get_db()
     where, params = doc_scope("p")
     p = row(conn, f"""SELECT p.*, c.name AS customer_name, c.code AS customer_code, c.phone AS customer_phone,
-                      i.number AS invoice_number, e.number AS estimate_number, u.full_name AS created_by_name
+                      i.number AS invoice_number, e.number AS estimate_number, u.full_name AS created_by_name,
+                      (SELECT name FROM companies WHERE id = p.company_id) AS company_name
                       FROM payments p JOIN customers c ON c.id = p.customer_id
                       LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN estimates e ON e.id = p.estimate_id
                       LEFT JOIN users u ON u.id = p.created_by WHERE p.id = ? AND {where}""", [pid] + params)

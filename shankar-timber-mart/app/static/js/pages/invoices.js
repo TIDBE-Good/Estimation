@@ -50,7 +50,7 @@ async function renderView(ctx) {
   root.innerHTML = `
     ${inv.status === "cancelled" ? `<div class="error-box" style="margin-bottom:14px">${icon("ban")} Cancelled on ${fdatetime(inv.cancelled_at)} — ${esc(inv.cancel_reason || "")}</div>` : ""}
     ${inv.overdue ? `<div class="banner warn">${icon("clock")}<span>Payment overdue since ${fdate(inv.due_date)}</span></div>` : ""}
-    <div class="btn-row" style="margin-bottom:14px">
+    <div class="btn-row doc-actions" style="margin-bottom:14px">
       ${inv.can_receive_payment ? `<button class="btn btn-success btn-lg" data-pay>${icon("wallet")} ${L("receivePayment")}</button>` : ""}
       ${pdfButtonsHTML()}
       ${inv.can_edit ? `<button class="btn" data-edit>${icon("edit")} Due date / notes</button>` : ""}

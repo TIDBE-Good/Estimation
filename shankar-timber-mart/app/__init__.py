@@ -3,11 +3,10 @@ import gzip
 import logging
 import os
 import secrets
-import shutil
 import sqlite3
 from datetime import timedelta
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from .db import close_db, connect, database_url, init_schema, is_pg, is_pg_target, table_columns
@@ -59,9 +58,14 @@ def migrate(conn):
     for col in ("req_product_type", "req_product", "req_size", "req_colour", "req_items"):
         if col not in cols:
             conn.execute(f"ALTER TABLE customers ADD COLUMN {col} TEXT")
+    # several company profiles: each estimate / invoice / payment remembers the company that issued it
+    for table in ("estimates", "invoices", "payments"):
+        cols = table_columns(conn, table)
+        if cols and "company_id" not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER")
 
 
-def bootstrap_database(path, admin_password=None):
+def bootstrap_database(path, admin_password=None, upload_dir=None):
     """Create tables, seed the catalogue and the first admin account if missing."""
     from .auth import hash_password
     from .seed import seed_catalogue
@@ -76,6 +80,8 @@ def bootstrap_database(path, admin_password=None):
             conn.execute("BEGIN IMMEDIATE")
         if conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0] == 0:
             seed_catalogue(conn)
+        from .settings_store import migrate_companies
+        migrate_companies(conn, upload_dir)
         if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
             pw = admin_password or os.environ.get("ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD
             conn.execute("INSERT INTO users(username, full_name, role, password_hash, created_at) VALUES (?,?,?,?,?)",
@@ -135,7 +141,7 @@ def create_app(test_config=None):
     app.json.sort_keys = False
     app.json.ensure_ascii = False
 
-    bootstrap_database(app.config["DATABASE"])
+    bootstrap_database(app.config["DATABASE"], upload_dir=app.config["UPLOAD_DIR"])
     if not app.config.get("TESTING"):
         try:
             auto_backup(app.config["DATABASE"], app.config["BACKUP_DIR"])
@@ -218,13 +224,50 @@ def create_app(test_config=None):
         resp.vary.add("Accept-Encoding")
         return resp
 
+    # ---- the page shell and the "install app" manifest carry the ACTIVE company's name, logo and colours
+    with open(os.path.join(app.static_folder, "index.html"), encoding="utf-8") as f:
+        index_tpl = f.read()
+
+    def _brand():
+        from .settings_store import THEMES, get_settings
+        try:
+            s = get_settings()
+        except Exception:  # never fail to open the app over branding
+            log.exception("Could not read company settings for the page")
+            s = {"company_name": "Business Manager", "theme": "teak", "company_id": None, "has_logo": False}
+        theme = s.get("theme") if s.get("theme") in THEMES else "teak"
+        logo = s.get("logo_url") if s.get("has_logo") else None
+        return {"company": s.get("company_name") or "Business Manager", "palette": theme, "color": THEMES[theme][2],
+                "logo": logo}
+
     @app.get("/")
     def index():
-        return send_from_directory(app.static_folder, "index.html", max_age=0)
+        from markupsafe import escape
+        b = _brand()
+        html = (index_tpl.replace("{{company}}", str(escape(b["company"])))
+                .replace("{{palette}}", b["palette"]).replace("{{theme_color}}", b["color"])
+                .replace("{{icon}}", b["logo"] or "/static/img/logo.svg")
+                .replace("{{touch_icon}}", b["logo"] or "/static/img/icon-192.png"))
+        resp = app.response_class(html, mimetype="text/html")
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     @app.get("/manifest.webmanifest")
     def manifest():
-        return send_from_directory(app.static_folder, "manifest.webmanifest",
-                                   mimetype="application/manifest+json")
+        b = _brand()
+        icons = ([{"src": b["logo"], "sizes": "any", "purpose": "any"}] if b["logo"] else []) + [
+            {"src": "/static/img/icon-192.png", "sizes": "192x192", "type": "image/png"},
+            {"src": "/static/img/logo.png", "sizes": "480x480", "type": "image/png"}]
+        short = ""
+        for word in b["company"].split():  # phone home-screen label: whole words, about 15 letters
+            if short and len(short) + 1 + len(word) > 15:
+                break
+            short = f"{short} {word}".strip()
+        body = {"name": b["company"], "short_name": short[:15] or b["company"][:15], "start_url": "/", "display": "standalone",
+                "background_color": "#FFFFFF", "theme_color": b["color"], "icons": icons}
+        resp = jsonify(body)
+        resp.mimetype = "application/manifest+json"
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
 
     return app

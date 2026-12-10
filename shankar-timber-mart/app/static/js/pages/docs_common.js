@@ -189,7 +189,7 @@ export function openPaymentDialog({ title, url, maxAmount, onSaved }) {
 
 export function paymentsHTML(payments) {
   if (!payments?.length) return `<div class="muted small">No payments yet.</div>`;
-  return `<div class="list">${payments.map((p) => `<div class="row-card" style="cursor:default">
+  return `<div class="list">${payments.map((p) => `<div class="row-card pay-card" style="cursor:default">
     <div class="grow"><div class="t1">${esc(p.receipt_no)} ${p.is_void ? badge("void") : ""}</div>
     <div class="t2">${fdatetime(p.paid_at)} · ${esc(p.method)}${p.reference ? " · " + esc(p.reference) : ""} · by ${esc(p.created_by_name || "")}</div>
     ${p.is_void ? `<div class="tiny" style="color:var(--danger)">Void: ${esc(p.void_reason || "")}</div>` : ""}</div>

@@ -105,7 +105,6 @@ The demo loads **sample prices** for testing only. These are *not* Shankar Timbe
   - It understands spoken numbers (“two thousand five hundred”), Indian sizes (“8 into 4”), timber sizes (“10 feet 6 by 4 inch”), product nicknames (“ply”, “BWP”) and Tamil product names.
   - Voice needs **Chrome or Edge** (Android, Windows, Mac). The parser runs on your own server and **works offline**. Optionally set `AI_ASSISTANT_MODE=llm` and `ANTHROPIC_API_KEY` in `.env` to use Claude; if that fails, the app falls back to the built-in parser.
 - **Fill by voice (New Estimate and New Customer):** a voice agent asks one question at a time, in English or Tamil, and understands much more than the question asked.
-  - **Say it all at once if you like:** *“Ravi Kumar from Madurai, 98422 12578, needs 10 sheets of 18 mm commercial plywood 8 by 4 in teak colour, and 2 flush doors 7 by 3”* fills the name, mobile, town, both products with their sizes, thickness, colours and quantities, and asks only what is still missing.
   - **Numbers the way people say them:** “nine eight double four…”, “ninety eight forty two…”, a mobile number said in two parts, Tamil numbers (“இருபத்தஞ்சு” = 25, “ஏழரை” = 7½, “எட்டுக்கு நாலு” = 8 by 4), “a dozen”, “three fourth inch” (19 mm), “84 by 36 inches” (7 × 3 ft).
   - **Names, places and products from your shop:** Tamil names are written the usual English way (“கோகுல் ஆனந்த்” → Gokul Anand). It knows Tamil Nadu towns and Coimbatore areas in Tamil and English (“கோவை” → Coimbatore, “மதுரையிலிருந்து” → Madurai), shop words (“ply”, “sunmica”, “BWP”, “MR”), and every product's **Search & voice words** from the product page.
   - **It checks with you:** a sentence is not taken as a name (“That sounded like a sentence”), a new town is read back for a “yes”, and “ply” gets “Which one? Commercial, Waterproof…” instead of a guess.
@@ -140,7 +139,7 @@ The demo loads **sample prices** for testing only. These are *not* Shankar Timbe
 ---
 
 ## 5. Security
-- Passwords are hashed (PBKDF2-SHA256, 600k rounds). After 5 wrong passwords, logins are locked for 15 minutes.
+- Passwords are hashed (PBKDF2-SHA256, 600k rounds). Wrong passwords are refused and recorded; set `LOGIN_LOCKOUT=1` to also block logins for 15 minutes after 5 wrong passwords (off by default).
 - Session cookies are HttpOnly and SameSite. CSRF is blocked with a per-session token on every change, and the API accepts JSON only.
 - Every permission is checked on the **server**. Deactivation and password resets log the user out everywhere.
 - A strict Content-Security-Policy and security headers are set. There are no third-party scripts or CDNs; everything runs from your own server.
@@ -178,6 +177,22 @@ python manage.py demo                            # demo data (use a demo DATABAS
 
 ## 8. Configuration (`.env`)
 See `.env.example`. The main settings are `PORT`, `ADMIN_PASSWORD`, `SECRET_KEY`, `DATABASE_PATH`, `BACKUP_DIR`, `SESSION_IDLE_MINUTES`, `SESSION_COOKIE_SECURE`, `TRUST_PROXY`, `APP_UTC_OFFSET`, `DEMO_MODE`, and the optional `AI_ASSISTANT_MODE` / `ANTHROPIC_API_KEY` / `AI_MODEL`.
+
+### Several companies / one company per deployment
+Settings → Companies holds several company profiles (name, address, GSTIN, bank, bill numbering, logo, colour theme).
+The **active** company is used everywhere: login page, menu, browser tab title and icon, "install app" name, new bills
+and their PDFs. Customers and products are shared.
+
+To lock a deployment (e.g. on **Vercel**) to one company, set the environment variable `ACTIVE_COMPANY` to that
+company's exact name (or its id) in Vercel → Project → Settings → Environment Variables, then redeploy:
+
+```
+ACTIVE_COMPANY=Skill Star Digital Solutions
+```
+
+That deployment then always shows only that company, and switching company is blocked there. The online database
+(Neon) is separate from the one on your computer, so create the company (and upload its logo) once in the deployed
+app's Settings first — the name must match.
 
 ## 9. Tests
 ```bash

@@ -10,11 +10,21 @@ import { initInputHelper } from "./inputhelper.js";
 const AI_ICON = `<svg class="ai-ic" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="7" height="11" rx="3.5"></rect><path d="M3.5 11a6 6 0 0 0 12 0"></path><path d="M9.5 17v4"></path><path d="M19 1.8l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9z" fill="currentColor" stroke-width="1"></path></svg>`;
 
 // ---------------------------------------------------------------- theme
+// colour theme of the active company (chosen in Settings) + each person's light / dark mode
+const PALETTES = { teak: "#7A4E2D", ocean: "#1F5F99", forest: "#2E6B45", royal: "#5B3E96", crimson: "#9E2A2F", saffron: "#B4570F", graphite: "#37474F" };
+export function applyPalette(key) {
+  const p = PALETTES[key] ? key : "teak";
+  document.documentElement.dataset.palette = p;
+  try { localStorage.setItem("stm_palette", p); } catch {}
+  applyTheme(themePref());
+}
 const mq = window.matchMedia("(prefers-color-scheme: dark)");
 export function applyTheme(pref) {
   const mode = pref === "dark" || (pref !== "light" && mq.matches) ? "dark" : "light";
   document.documentElement.dataset.theme = mode;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", mode === "dark" ? "#171412" : "#7A4E2D");
+  const bar = mode === "dark" ? getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || "#171412"
+    : PALETTES[document.documentElement.dataset.palette] || PALETTES.teak;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bar);
   document.querySelectorAll("[data-theme-toggle]").forEach((b) => {
     b.innerHTML = icon(mode === "dark" ? "sun" : "moon");
     b.setAttribute("aria-label", mode === "dark" ? "Switch to light mode" : "Switch to dark mode");
@@ -117,7 +127,7 @@ async function route() {
   window.scrollTo(0, 0);
   const ctx = {
     root, params: m.params, query, mode: m.mode,
-    setTitle: (s) => { if (gen !== routeGen) return; titleEl.textContent = s; document.title = `${s} · Shankar Timber Mart`; },
+    setTitle: (s) => { if (gen !== routeGen) return; titleEl.textContent = s; document.title = `${s} · ${companyName()}`; },
     setActions: (html) => {
       if (gen !== routeGen) { const off = document.createElement("div"); off.innerHTML = html; return off; } // a late page: keep it off screen
       actionsEl.innerHTML = html; return actionsEl;
@@ -136,6 +146,28 @@ async function route() {
 }
 
 // ---------------------------------------------------------------- layout
+function logoUrl() { return store.meta?.settings?.logo_url || "/api/logo"; }
+function companyName() { return store.meta?.settings?.company_name || document.title || "Business Manager"; }
+/** Browser tab icon + title follow the active company (its own logo, or the built-in one). */
+function applyBranding(c) {
+  if (!c) return;
+  const logo = c.has_logo ? (c.logo_url || `/api/logo?c=${c.company_id}`) : null;
+  document.querySelector("link[data-favicon]")?.setAttribute("href", logo || "/static/img/logo.svg");
+  document.querySelector("link[data-touch-icon]")?.setAttribute("href", logo || "/static/img/icon-192.png");
+  if (c.company_name && !store.user) document.title = c.company_name;
+}
+/** Make another company active: its name, logo, theme and bill numbering are used from now on. */
+export async function switchCompany(id) {
+  const r = await api.post(`/api/admin/companies/${id}/activate`);
+  await loadMeta();
+  const c = r.companies.find((x) => x.is_active);
+  if (current.leave) current.leave = null;
+  shell();
+  route();
+  toast(`Now working as ${c ? c.name : "the selected company"}`, "ok");
+}
+export async function reloadMeta() { await loadMeta(); }
+
 function navLink(href, nav, ic, key) {
   return `<a href="#${href}" data-nav="${nav}">${icon(ic)}${L(key)}</a>`;
 }
@@ -145,7 +177,7 @@ function shell() {
   document.getElementById("root").innerHTML = `
   <div class="app">
     <aside class="sidebar" aria-label="Main menu">
-      <a class="brand" href="#/"><img src="/api/logo" alt=""><div><b>SHANKAR TIMBER MART</b><span>Business Manager</span></div></a>
+      <a class="brand" href="#/"><img src="${esc(logoUrl())}" alt=""><div><b>${esc(companyName())}</b><span>Business Manager</span></div></a>
       <nav class="nav">
         <div class="nav-group">${t("work")}</div>
         ${navLink("/", "dashboard", "layout", "home")}
@@ -167,6 +199,8 @@ function shell() {
         <div class="nav-group">${esc(u.full_name)}</div>
         ${navLink("/profile", "profile", "user", "profile")}
         <a href="#" data-logout>${icon("logout")}${L("logout")}</a>
+        <div class="nav-quick"><button type="button" class="btn btn-ghost" data-lang-toggle aria-label="Toggle Tamil labels">${icon("languages")}<span>English / தமிழ்</span></button>
+          <button type="button" class="btn btn-ghost btn-icon" data-theme-toggle></button></div>
       </nav>
       <div class="sidebar-foot">${esc(u.role === "admin" ? "Administrator" : "Staff")} · ${esc(u.username)}</div>
     </aside>
@@ -174,7 +208,7 @@ function shell() {
     <div class="main">
       <header class="topbar">
         <button class="btn btn-ghost btn-icon mobile-only" data-menu aria-label="Open menu">${icon("menu")}</button>
-        <img class="mobile-brand" src="/api/logo" alt="">
+        <img class="mobile-brand" src="${esc(logoUrl())}" alt="">
         <div class="title"><h1 id="page-title"></h1></div>
         <div id="page-actions" class="btn-row"></div>
         <button class="btn btn-icon ai-btn" data-ai title="AI assistant — ask anything by voice" aria-label="AI voice assistant">${AI_ICON}</button>
@@ -204,13 +238,13 @@ function shell() {
     location.hash = "#/";
     showLogin();
   });
-  document.querySelector("[data-theme-toggle]").addEventListener("click", toggleTheme);
+  document.querySelectorAll(".app [data-theme-toggle]").forEach((b) => b.addEventListener("click", toggleTheme));
   document.querySelector("[data-ai]").addEventListener("click", () => import("./agent.js").then((m) => m.openAgent()).catch((e) => toast(e.message, "err")));
-  document.querySelector("[data-lang-toggle]").addEventListener("click", () => {
+  document.querySelectorAll("[data-lang-toggle]").forEach((b) => b.addEventListener("click", () => {
     const next = document.body.classList.contains("lang-en") ? "both" : "en";
     setLang(next);
     toast(next === "en" ? "Tamil labels hidden" : "Tamil labels shown");
-  });
+  }));
   applyTheme(themePref());
 }
 
@@ -220,13 +254,17 @@ async function showLogin(message) {
   let pub = { company: {}, demo: false };
   try { pub = await api.get("/api/public-meta"); } catch {}
   const c = pub.company || {};
+  if (c.theme) applyPalette(c.theme);
+  applyBranding(c);
+  const place = [c.address_line1, c.city].filter(Boolean).join(", ");
   document.getElementById("root").innerHTML = `
   <div class="login-wrap">
     <section class="login-art">
-      <img src="/api/logo" alt="Shankar Timber Mart logo">
-      <h1>${esc(c.company_name || "SHANKAR TIMBER MART")}</h1>
-      <p>Estimates, bills, payments and customers — in one simple place. Timber · Plywood & MDF · Doors · Windows · Modular Interiors.</p>
-      <div class="contact">${icon("pin")} ${esc(c.address_line1 || "")}, ${esc(c.city || "")}<br>${icon("phone")} ${esc(c.phones || "")}</div>
+      <img src="${esc(c.logo_url || "/api/logo")}" alt="${esc(c.company_name || "Company")} logo">
+      <h1>${esc(c.company_name || "")}</h1>
+      ${c.company_tagline ? `<p class="tagline">${esc(c.company_tagline)}</p>` : ""}
+      <p>Estimates, bills, payments and customers — in one simple place.</p>
+      ${place || c.phones ? `<div class="contact">${place ? `<span>${icon("pin")} ${esc(place)}</span>` : ""}${c.phones ? `<span>${icon("phone")} ${esc(c.phones)}</span>` : ""}</div>` : ""}
     </section>
     <section class="login-form">
       <form class="card login-card stack" novalidate>
@@ -276,6 +314,8 @@ async function loadMeta() {
   const m = await api.get("/api/meta");
   store.meta = m;
   store.user = m.user;
+  applyPalette(m.settings.theme);
+  applyBranding(m.settings);
 }
 
 export async function loadCatalog(force = false) {
@@ -308,9 +348,20 @@ function warmUp() {
 // ---------------------------------------------------------------- boot
 onUnauthorized(() => { if (store.user) { store.user = null; closeAllModals(); showLogin("Your session ended. Please log in again."); } });
 window.addEventListener("hashchange", route);
+document.documentElement.dataset.palette = localStorage.getItem("stm_palette") || "teak";
 applyTheme(localStorage.getItem("stm_theme") || "system");
 applyLang(localStorage.getItem("stm_lang") || "both");
 initInputHelper();
+
+// phones: hide the bottom menu while typing (the on-screen keyboard is open)
+(function keyboardWatch() {
+  const touch = window.matchMedia("(pointer: coarse)").matches;
+  if (!touch) return;
+  const typing = (el) => el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|file|range|color)$/i.test(el.type)) || el.isContentEditable);
+  let t = null;
+  document.addEventListener("focusin", (e) => { if (typing(e.target)) { clearTimeout(t); document.body.classList.add("kb-open"); } });
+  document.addEventListener("focusout", () => { clearTimeout(t); t = setTimeout(() => { if (!typing(document.activeElement)) document.body.classList.remove("kb-open"); }, 120); });
+})();
 
 (async function boot() {
   try {

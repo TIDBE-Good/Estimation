@@ -32,6 +32,19 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT
 );
 
+-- Company profiles (one is active: see settings key 'active_company_id'). Customers and products are shared;
+-- estimates, invoices and payments remember the company that issued them (company_id, added in migrate()).
+CREATE TABLE IF NOT EXISTS companies (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL,
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    logo_data     TEXT,                                   -- base64 PNG / JPG; NULL = default logo
+    logo_mime     TEXT,
+    sort_order    INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT
+);
+
 CREATE TABLE IF NOT EXISTS categories (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
