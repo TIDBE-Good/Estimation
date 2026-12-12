@@ -258,13 +258,40 @@ const und = (t) => {
 run("phone-hard", B.parsePhone, [
   ["தொண்ணூத்தி எட்டு நாப்பத்தி ரெண்டு இருபத்தி ஒன்னு இருபத்தஞ்சு எழுபத்தி எட்டு", "9842212578"], ["98 422 125 78", "9842212578"],
   ["my mobile number is nine eight four two two, one two five seven eight", "9842212578"], ["98422 12578 that's my number", "9842212578"],
-  ["nine eight four two two one two five seven eight nine", "ERROR"], ["phone number nine eight four two two one two five seven eight please", "9842212578"],
+  ["nine eight four two two one two five seven eight nine", "ERROR"], ["phone number nine eight four two two one two five seven eight please", "9842212578"],  // English digits written in Tamil letters (Tamil chosen), sound-alikes in a row, "oh" runs, pairs, tens + zero
+  ["நைன் எய்ட் ஃபோர் டபுள் டூ ஒன் டூ ஃபைவ் செவன் எய்ட்", "9842212578"], ["நைன் ட்ரிபிள் ஜீரோ ட்ரிபிள் ஜீரோ டபுள் ஜீரோ ஒன்", "9000000001"],
+  ["ate won to to three three for for five five", "8122334455"], ["nine oh oh oh oh oh oh oh oh one", "9000000001"],
+  ["nine five zero zero six nineteen ninety nine", "9500619909"], ["six six five nine four forty ninety zero", "6659440900"],
+  ["nain ait for to to won to fiv sevan ait", "9842212578"], ["98422 பன்னிரண்டு 578", "9842212578"],
+  // Tamil: spoken forms, pairs (joining and full tens), double, fillers, correction; Tanglish the same
+  ["எட்டு மூணு எட்டு மூனு மூணு ஆறு எட்டு ஏலு சைபர் ஆறு", "8383368706"], ["ஒன்பத்து ஏழு ஒண்ணு எட்டு நாழு எட்டு நாலு அஞ்ச் ஏலு எட்டு", "9718484578"],
+  ["ஒன்பது ஆறு மூணு பூஜ்ஜியம் எட்டு ரெட்டை அஞ்சு ஏழு ஆறு ஒம்பது", "9630855769"], ["எண்பத்தி எட்டு சுழியம் ரெண்டு தொண்ணூற்று ஒண்ணு நாற்பத்தி மூனு இருபத்தி அஞ்ச்", "8802914325"],
+  ["தொண்ணூற்று ஆறு முப்பது எண்பத்தி அஞ்சு அம்பத்தி ஏலு அறுபத்து ஒன்பத்து", "9630855769"], ["போன் நம்பர் ஒம்பது ஏழு ஒன்ணு எட்டு நான்கு எட்டு நாழு ஐந்து எழு எட்டு ங்க", "9718484578"],
+  ["9123456789 சாரி ஒன்பத்து ஆறு மூன்று சைபர் எட்டு அஞ்ச் அஞ்ச் ஏலு ஆறு ஒன்பத்து", "9630855769"], ["96308 அஞ்ச் அஞ்சு ஏலு ஆறு ஒம்பது", "9630855769"],
+  ["en number onbathu yelu onu yettu nalu ettu naangu anju yelu ettu sir", "9718484578"], ["rettai ettu sunnam randu ombadhu onnu naangu moonru randu anju", "8802914325"],
+  ["thonnootri aru muppathu enbathi aindhu ambathi elu arubathi onbathu", "9630855769"], ["arubathi aindhu onu sunnam narpathi onnu irupathu onu muppathi aru", "6510412136"],
+  ["ombodhu yelu onnu eight four yettu naalu anju seven eight", "9718484578"], ["நைன் ஏழு ஒன் எட்டு four எட்டு நாலு ஃபைவ் செவன் எய்ட்", "9718484578"],
 ]);
 run("name-hard", B.parseName, [
   ["Ravi Kumar from Madurai", "Ravi Kumar"], ["Ravi Kumar 98422 12578", "Ravi Kumar"], ["Murugan Timber Depot", "Murugan Timber Depot"],
   ["M K Stalin", "M. K. Stalin"], ["சுரேஷ் குமார்", "Suresh Kumar"], ["முத்துக்குமார்", "Muthukumar"], ["வேலு", "Velu"], ["ராஜா", "Raja"],
   ["கிருஷ்ணன்", "Krishnan"], ["ஸ்ரீதர்", "Sridhar"], ["பிரகாஷ்", "Prakash"], ["தினேஷ்", "Dinesh"], ["அருண்", "Arun"], ["தமிழ்செல்வன்", "Tamilselvan"],
   ["ராமசாமி", "Ramasamy"], ["பழனிசாமி", "Palanisamy"], ["Mister Ravi", "Ravi"], ["Ravi Kumar sir", "Ravi Kumar"], ["ரவி மதுரையிலிருந்து", "Ravi"],
+]);
+// names from all over India and the world, as the Tamil and English speech engines write them
+run("name-world", B.parseName, [
+  ["கயல்விழி", "Kayalvizhi"], ["அருள்மொழி", "Arulmozhi"], ["வெற்றிவேல்", "Vetrivel"], ["நெடுஞ்செழியன்", "Nedunchezhiyan"], ["அஞ்சு", "Anju"],
+  ["உன்னிகிருஷ்ணன்", "Unnikrishnan"], ["ஸ்ரீஜித்", "Sreejith"], ["அனூப்", "Anoop"], ["ஜிதின்", "Jithin"], ["மஞ்சுநாத்", "Manjunath"], ["ராகவேந்திரா", "Raghavendra"],
+  ["வெங்கட்ரமணா", "Venkataramana"], ["சீனிவாச ராவ்", "Srinivasa Rao"], ["மகேஷ் பாபு", "Mahesh Babu"], ["சாய் கிரண்", "Sai Kiran"], ["சிரஞ்சீவி", "Chiranjeevi"],
+  ["ராகுல் சர்மா", "Rahul Sharma"], ["அமித் குமார்", "Amit Kumar"], ["ஹர்பிரீத்", "Harpreet"], ["சுரேந்தர் சிங்", "Surender Singh"], ["நரேந்திர மோடி", "Narendra Modi"],
+  ["முகமது அலி", "Mohammed Ali"], ["ஃபாத்திமா", "Fathima"], ["ஜுபைர்", "Zubair"], ["ஜாகிர் உசேன்", "Zakir Hussain"], ["ரஹ்மான்", "Rahman"], ["ஷாஜகான்", "Shahjahan"],
+  ["சையத் இப்ராஹிம்", "Syed Ibrahim"], ["ஜோசப்", "Joseph"], ["ஸ்டீபன்", "Stephen"], ["கிறிஸ்டோபர்", "Christopher"], ["ஜெனிஃபர்", "Jennifer"], ["டேவிட்", "David"],
+  ["இம்மானுவேல்", "Immanuel"], ["வின்சென்ட்", "Vincent"], ["பெஞ்சமின்", "Benjamin"], ["பீட்டர் பால்", "Peter Paul"], ["மைக்", "Mike"], ["கார்லோஸ்", "Carlos"],
+  ["ஜெகதீஷ்", "Jagadeesh"], ["முத்துலட்சுமி", "Muthulakshmi"], ["ஜான்சி ராணி", "Jhansi Rani"], ["கிருபாகரன்", "Kirubakaran"], ["ஸ்ரீகாந்த்", "Srikanth"],
+  // not in the list: kept as heard, never turned into a different name
+  ["தருணிகா", "Tharunika"], ["கவிநிலா", "Kavinila"], ["தீரன்", "Theeran"], ["ரித்விகா", "Rithvika"], ["ஆருத்ரா", "Aruthra"], ["ஹேமலதா", "Hemalatha"],
+  ["Zorawar", "Zorawar"], ["Kenrick", "Kenrick"],
+  ["mani kandan", "Manikandan"], ["Kayal Vizhi", "Kayalvizhi"], ["harish kalyan", "Harish Kalyan"], ["Gurpreet Singh", "Gurpreet Singh"], ["Fathima Beevi", "Fathima Beevi"],
 ]);
 run("city-hard", (t) => B.parseCity(t, { known: CITY_KNOWN }), [
   ["Coimbatore la", "Coimbatore"], ["Gandhipuram Coimbatore", "Coimbatore"], ["Kovai Pudur", "Kovaipudur"], ["கோவைப்புதூர்", "Kovaipudur"],

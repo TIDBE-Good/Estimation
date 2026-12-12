@@ -5,6 +5,7 @@
 // No screen code here, so it is tested on its own: node tests/voice_brain_test.mjs
 import { hasTamil, lev, toLatin } from "./tamil.js";
 import * as K from "./voicedata.js";
+import * as WN from "./voicenames.js";
 
 // ================================================================ text
 const TA_NUM_CHARS = "௦௧௨௩௪௫௬௭௮௯";
@@ -117,6 +118,7 @@ function wordNum(w) {
 }
 // can v be added to the number said so far? twenty + five, a hundred + twenty, a hundred and twenty + one, a thousand + five hundred
 function canAdd(cur, v) {
+  if (v === 0) return false; // "forty zero" is 40 then 0 (two digits more), never just 40
   if (v < 10) return cur >= 20 && cur % 10 === 0 && (cur % 100 >= 20 || (cur % 100 === 0 && cur >= 100));
   if (v < 100) return cur >= 100 && cur % 100 === 0;
   if (v < 1000) return cur >= 1000 && cur % 1000 === 0;
@@ -229,7 +231,16 @@ const numberish = (w) => w != null && (isDigits(w) || w in EN_DIGIT || w in EN_T
 export function numberize(text, mode = "") {
   const t = words(text);
   const ok = (i) => {
-    if (mode === "phone") return numberish(t[i - 1]) || numberish(t[i + 1]) || (t[i] !== "o" && t[i] !== "oh" && t.length === 1);
+    if (mode === "phone") {
+      // a sound-alike ("ate won to to", "oh oh") is a digit inside a run of number words that has a real number,
+      // or a run of three or more of them
+      const nw = (w) => w != null && (numberish(w) || Object.hasOwn(MISHEARD, w));
+      let a = i, b = i;
+      while (nw(t[a - 1])) a--;
+      while (nw(t[b + 1])) b++;
+      const run = t.slice(a, b + 1);
+      return run.some(numberish) || run.length >= 3 || (t[i] !== "o" && t[i] !== "oh" && t.length === 1);
+    }
     if (mode === "qty") return t.length === 1 || (t.length === 2 && K.QTY_UNITS.includes(t[1]));
     return false;
   };
@@ -253,19 +264,108 @@ function normMobile(d) {
   return d;
 }
 export const spacedDigits = (d) => String(d).replace(/(\d{5})(?=\d)/, "$1 ");
+// How the engine writes a digit said on its own: English digits in Tamil letters (Tamil chosen) and English
+// sound-alikes. Used for the mobile number only, where every word is meant to be a digit.
+const PHONE_WORDS = {
+  "ஜீரோ": "zero", "ஜிரோ": "zero", "சீரோ": "zero", "ஸீரோ": "zero", "ஜீரோ்": "zero", "ஜீரோவ்": "zero", "ஓ": "oh",
+  "ஒன்": "one", "வன்": "one", "வண்": "one", "டூ": "two", "டு": "two", "ட்டூ": "two", "த்ரீ": "three", "திரீ": "three",
+  "ட்ரீ": "three", "த்ரி": "three", "ஃபோர்": "four", "போர்": "four", "ஃபோரு": "four", "ஃபைவ்": "five", "பைவ்": "five",
+  "ஃபைவு": "five", "பைவு": "five", "சிக்ஸ்": "six", "சிக்ஸ": "six", "சிக்ஸு": "six", "சிக்ஸ்ஸ்": "six", "செவன்": "seven",
+  "செவென்": "seven", "செவ்வன்": "seven", "சேவன்": "seven", "எய்ட்": "eight", "எயிட்": "eight", "எய்ட்டு": "eight",
+  "எயிட்டு": "eight", "ஏட்": "eight", "ஏய்ட்": "eight", "நைன்": "nine", "நயன்": "nine", "நைனு": "nine", "நைண்": "nine",
+  "டபுள்": "double", "டபிள்": "double", "டபுல்": "double", "டபுள": "double", "ட்ரிபிள்": "triple", "டிரிபிள்": "triple",
+  "ட்ரிப்பிள்": "triple", "திரிபிள்": "triple",
+  wan: "one", nain: "nine", nyne: "nine", niner: "nine", sicks: "six", siks: "six", fiv: "five", fife: "five", ait: "eight",
+  eit: "eight", zeero: "zero", ziro: "zero", jero: "zero", jiro: "zero", ziro0: "zero", sevan: "seven", sevun: "seven",
+  dabble: "double", dubble: "double", doubel: "double", duble: "double", tripple: "triple", tripel: "triple",
+};
+// Tamil and Tanglish: every common spoken / written form of a digit, 10-19, the tens (alone: இருபது, and before a
+// digit: இருபத்தி) and "double" — read as the English word so one set of rules counts the digits in both languages.
+const PHONE_TA = {
+  zero: "பூஜ்ஜியம் பூஜ்யம் பூஜியம் பூஜ்ஜியமு சைபர் சைஃபர் சைப்பர் சுழியம் சுழி சுன்னம் சூன்யம் சூனியம் poojyam pujyam poojiyam poojjiyam saibar saifer saipar sunnam suzhiyam suzhi sooniyam",
+  one: "ஒன்று ஒன்னு ஒண்ணு ஒன்ணு ஒன்ற onnu onu onru ondru oonu",
+  two: "இரண்டு ரெண்டு இரெண்டு ரண்டு ரெண்ட் ரெண்ட rendu irandu randu irendu rendhu irendu",
+  three: "மூன்று மூணு மூனு மூண்ணு மூண்டு moonu munu moonru mundru moonnu moondru",
+  four: "நான்கு நாலு நாழு நாளு நான்க naalu nalu naangu nangu naalu naanku",
+  five: "ஐந்து அஞ்சு அஞ்ச் அஞ்சி ஐஞ்சு ஐந்த anju ainthu aindhu anchu anji ainju ainju",
+  six: "ஆறு ஆரு aaru aru aaroo",
+  seven: "ஏழு ஏலு எழு ஏளு ஏழ ezhu elu yelu ezu yezhu aezhu ezhu",
+  eight: "எட்டு யெட்டு எட்ட ettu yettu etu ettoo",
+  nine: "ஒன்பது ஒம்பது ஒன்பத்து ஒம்போது ஒன்பத ஒம்பத்து onbathu ombodhu onbadhu ombadhu ombathu onbadu ombothu onbadhu",
+  ten: "பத்து pathu padhu paththu",
+  eleven: "பதினொன்று பதினொண்ணு பதினொன்னு பதினொன்ணு pathinonnu padhinonnu pathinonru",
+  twelve: "பன்னிரண்டு பன்னெண்டு பன்னிரெண்டு பன்னண்டு pannendu pannirendu pannirandu pannandu",
+  thirteen: "பதிமூன்று பதிமூணு பதின்மூன்று pathimoonu padhimoonu pathimoonru",
+  fourteen: "பதினான்கு பதினாலு pathinaalu padhinaalu pathinaangu",
+  fifteen: "பதினைந்து பதினஞ்சு pathinanju padhinanju pathinainthu",
+  sixteen: "பதினாறு pathinaaru padhinaaru",
+  seventeen: "பதினேழு பதினேலு pathinezhu padhinezhu pathinelu",
+  eighteen: "பதினெட்டு pathinettu padhinettu",
+  nineteen: "பத்தொன்பது பத்தொம்பது pathombadhu paththonbathu pathonbathu",
+  twenty: "இருபது இருவது இருபத்தி இருபத்து இருவத்தி irubathu irupathu iruvathu irubathi irupathi iruvathi",
+  thirty: "முப்பது முப்பத்தி முப்பத்து muppathu muppadhu muppathi",
+  forty: "நாற்பது நாப்பது நாற்பத்தி நாப்பத்தி நாற்பத்து நாப்பத்து naapathu narpathu naarpathu naapathi narpathi naarpathi",
+  fifty: "ஐம்பது அம்பது ஐம்பத்தி அம்பத்தி ஐம்பத்து அம்பத்து aimbathu ambathu aimbathi ambathi",
+  sixty: "அறுபது அறுபத்தி அறுபத்து arubathu arupathu arubathi arupathi",
+  seventy: "எழுபது எழுபத்தி எழுபத்து ezhubathu elupathu ezhubathi elubathi elupathi",
+  eighty: "எண்பது எம்பது எண்பத்தி எம்பத்தி எண்பத்து எம்பத்து enbathu embathu enbathi embathi",
+  ninety: "தொண்ணூறு தொண்ணூத்தி தொண்ணூற்றி தொண்ணூற்று தொண்ணுத்தி தொண்ணூறு thonnooru thonooru thonnoothi thonnootri thonnuthi thonnoorthi",
+  double: "ரெட்டை இரட்டை ரெண்டை rettai irattai rendai",
+};
+// the full form of a tens word (முப்பது, muppathu) is 30 on its own; only the joining form (முப்பத்தி) takes the next digit
+const TA_TENS_FULL = /(?:பது|வது|ணூறு|thu|dhu|ooru)$/;
+for (const [en, forms] of Object.entries(PHONE_TA)) {
+  for (const f of forms.split(" ")) {
+    if (!f || Object.hasOwn(PHONE_WORDS, f)) continue;
+    PHONE_WORDS[f] = Object.hasOwn(EN_TENS, en) && TA_TENS_FULL.test(f) ? `${en} zz` : en;
+  }
+}
+const phoneWords = (p) => words(p).map((w) => (Object.hasOwn(PHONE_WORDS, w) ? PHONE_WORDS[w] : w)).join(" ");
 /** All the digits said, in order ("nine eight double four …" → "98844…"). */
 export function phoneDigits(text) {
-  const p = loanify(prep(text));
+  const p = loanify(phoneWords(prep(text)));
   let d = words(numberize(p, "phone")).filter((w) => /^\d+$/.test(w)).join("");
   if (d.length >= 20 && d.length % 2 === 0 && d.slice(0, d.length / 2) === d.slice(d.length / 2)) d = d.slice(0, d.length / 2);
   return d;
 }
+/** "ninety nine" may be 99 or 9-0-9, and "irupathu onnu" 21 or 20-1. When the number does not come out as a mobile
+ *  number, read such pairs the other way (fewest changes first) and keep the first reading that makes one. */
+const DIGIT_WORD = /^(one|two|three|four|five|six|seven|eight|nine|[1-9])$/;
+function splitPairs(p, full) {
+  const t = words(phoneWords(p));
+  const at = []; // tens word followed by a digit: joined (no "zz" between) or kept apart ("zz")
+  t.forEach((w, i) => {
+    if (!Object.hasOwn(EN_TENS, w)) return;
+    if (DIGIT_WORD.test(t[i + 1] || "")) at.push([i, false]);
+    else if (t[i + 1] === "zz" && DIGIT_WORD.test(t[i + 2] || "")) at.push([i, true]);
+  });
+  if (!at.length || at.length > 8) return null;
+  const subsets = [];
+  for (let m = 1; m < 1 << at.length; m++) subsets.push(m);
+  subsets.sort((a, b) => bitCount(a) - bitCount(b) || b - a); // ties: the later pair ("… ninety, nine")
+  for (const m of subsets) {
+    const flip = new Map(at.filter((_, k) => m & (1 << k)));
+    const out = [];
+    t.forEach((w, i) => {
+      if (w === "zz" && flip.get(i - 1) === true) return; // join "irupathu onnu" → 21
+      out.push(w);
+      if (flip.get(i) === false) out.push("zz"); // part "ninety nine" → 90 9
+    });
+    const ok = full(phoneDigits(out.join(" ")));
+    if (ok) return ok;
+  }
+  return null;
+}
+const bitCount = (m) => m.toString(2).replace(/0/g, "").length;
 /** → { value } | { partial: "98765", error } (more digits still to come) | { error }.
  *  partial: digits heard in the last try, joined with this one ("98765" … "43210"). */
 export function parsePhone(text, { partial = "" } = {}) {
   const p = prep(text);
   const corr = lastCorrection(p);
-  let d = normMobile(phoneDigits(corr && phoneDigits(corr).length >= 6 ? corr : p));
+  const src = corr && phoneDigits(corr).length >= 6 ? corr : p;
+  let d = normMobile(phoneDigits(src));
+  const full = (x) => (isMobile(normMobile(x)) ? normMobile(x) : partial && isMobile(normMobile(partial + x)) ? normMobile(partial + x) : null);
+  if (!full(d)) { const alt = splitPairs(src, full); if (alt) d = alt; }
   if (partial && !isMobile(d)) {
     const joined = normMobile(partial + d);
     if (isMobile(joined) || joined.length < 10) d = joined;
@@ -279,16 +379,22 @@ export function parsePhone(text, { partial = "" } = {}) {
 
 // ================================================================ sounds (names, places)
 /** How a word sounds, spelling differences removed: "Gokul" / "Kogul" / "கோகுல்" → "kokul". */
-export function phonKey(w) {
+export function phonKey(w, { cluster = true } = {}) {
   let s = String(w || "").toLowerCase();
   if (hasTamil(s)) s = toLatin(s).toLowerCase();
   s = s.replace(/[^a-z]/g, "");
   if (!s) return "";
+  if (cluster) s = s.replace(/^([ptksvjgbd]h?)i(?=r[aeiou])/, "$1"); // Tamil adds a short vowel to a starting cluster: Pirakash = Prakash
+  s = s.replace(/chr/g, "kr").replace(/(?:au|ou|ow)(?=[^aeiou]|$)/g, "o").replace(/y$/, "i") // Christopher, Sourav/Saurav, Reddy/Retti
+    .replace(/^is(?=[tkp])/, "s"); // இஸ்டீபன் → Stephen
   s = s.replace(/ksh/g, "ks").replace(/x/g, "ks").replace(/ch/g, "s").replace(/sh/g, "s").replace(/zh/g, "l").replace(/ph/g, "p")
-    .replace(/([tdkgbj])h/g, "$1").replace(/(?<=.)h/g, "")
+    .replace(/([tdkgbj])h/g, "$1").replace(/(?<=.)h(?![^aeiou])/g, "")
     .replace(/c(?=[eiy])/g, "s").replace(/[cq]/g, "k").replace(/g/g, "k").replace(/d/g, "t").replace(/b/g, "p").replace(/w/g, "v")
     .replace(/f/g, "p").replace(/z/g, "s").replace(/aa+/g, "a").replace(/ee+|ii+/g, "i").replace(/oo+|uu+/g, "u").replace(/ore$/, "ur")
-    .replace(/(?<=[aeiou])y(?=[aeiou])/g, "");
+    .replace(/(?<=[aeiou])y(?=[aeiou])/g, "")
+    .replace(/^([kp])rus/, "$1ris").replace(/(?<=u)v(?=[aeiou])/g, "")
+    .replace(/(?<=n)ti(?=r[aeiou])/g, "t").replace(/ntr/g, "nr") // ராகவேந்திரா = Raghavendra
+    .replace(/nj+/g, "ns").replace(/tsu/g, "ks").replace(/ts(?=[mn])/g, "ks"); // Nedunchezhiyan / Vincent, லட்சுமி = Lakshmi // கிருஷ்ணன் = Krishnan // Tamil adds a vowel to a starting cluster: Pirakash = Prakash, Siridhar = Sridhar
   return s.replace(/(.)\1+/g, "$1");
 }
 /** Names by sound. An entry "Lakshmi/Latsumi" also finds Lakshmi when "Latsumi" is heard. */
@@ -298,30 +404,41 @@ function soundIndex(entries) {
     const [canon, ...aliases] = String(entry).split("/");
     has.add(canon.toLowerCase());
     for (const a of [canon, ...aliases]) {
-      const k = phonKey(a);
-      if (k.length < 2) continue;
-      if (!exact.has(k)) exact.set(k, canon);
-      (byFirst.get(k[0]) || byFirst.set(k[0], []).get(k[0])).push([k, canon]);
+      // Tamil letters: Z is written ஜ (ஜுபைர் = Zubair) and an H between vowels க (மகேஷ் = Mahesh, ராகுல் = Rahul)
+      // ஷாஜகான் = Shahjahan: the h before a consonant is not written, the one between vowels is க
+      const forms = [a, a.replace(/z/gi, "j"), a.replace(/(?<=[aeiou])h(?=[aeiou])/gi, "g"),
+        a.replace(/(?<=[aeiou])h(?=[aeiou])/gi, "g").replace(/(?<=[aeiou])h(?![aeiou])/gi, "")];
+      for (const k of new Set([...forms.map((f) => phonKey(f)), phonKey(a, { cluster: false })])) {
+        if (k.length < 2) continue;
+        if (!exact.has(k)) exact.set(k, canon);
+        (byFirst.get(k[0]) || byFirst.set(k[0], []).get(k[0])).push([k, canon]);
+      }
     }
   }
   return { exact, byFirst, has };
 }
+const skeleton = (k) => k.replace(/[aeiou]/g, "").replace(/(.)\1+/g, "$1");
 function soundLookup(ix, word, { fuzzy = true } = {}) {
   const k = phonKey(word);
   if (k.length < 2) return null;
   if (ix.exact.has(k)) return ix.exact.get(k);
+  const k2 = phonKey(word, { cluster: false }); // a name that really starts "Siri…" / "Kiru…"
+  if (ix.exact.has(k2)) return ix.exact.get(k2);
   if (!fuzzy) return null;
-  const max = k.length <= 4 ? 0 : k.length <= 7 ? 1 : 2;
+  const max = k.length <= 4 ? 0 : k.length <= 8 ? 1 : 2;
   if (!max) return null;
-  let best = null, bestD = max + 1, tie = false;
+  // only the vowels may differ (ஜெகதீஷ் Jegadeesh = Jagadeesh): a different consonant is a different name
+  const sk = skeleton(k);
+  let best = null, bestK = "", bestD = max + 1, tie = false;
   for (const [ck, n] of ix.byFirst.get(k[0]) || []) {
-    if (Math.abs(ck.length - k.length) > max) continue;
+    if (Math.abs(ck.length - k.length) > max || skeleton(ck) !== sk) continue;
     const d = lev(k, ck, max);
-    if (d < bestD) { best = n; bestD = d; tie = false; } else if (d === bestD && n !== best) tie = true;
+    if (d < bestD) { best = n; bestK = ck; bestD = d; tie = false; }
+    else if (d === bestD && n !== best && ck !== bestK) tie = true; // two spellings of one sound are not a tie
   }
   return best && !tie && bestD <= max ? best : null;
 }
-const NAME_IX = soundIndex(K.NAMES);
+const NAME_IX = soundIndex([...K.NAMES, ...WN.ALL]);
 const extraIx = new WeakMap();
 function knownIx(list) {
   if (!Array.isArray(list) || !list.length) return null;
@@ -351,6 +468,14 @@ const stripAll = (t, list) => { let prev; do { prev = t; for (const re of list) 
 const trimWords = (toks, set) => { while (toks.length && set.has(toks[0])) toks.shift(); while (toks.length && set.has(toks[toks.length - 1])) toks.pop(); return toks; };
 
 /** "my name is Ravi Kumar" / "என் பெயர் கோகுல் ஆனந்த்" / "R Ravi" → { value: "Gokul Anand" } or { error } for a sentence. */
+/** How a name not in the list is usually spelt in English: ஜிதின் Jithin (not Jidhin), அங்கித் Ankit, மஞ்சுநாத் Manjunath,
+ *  வெற்றிவேல் Vetrivel, விராட் Virat, அனூப் Anoop. */
+function nameSpelling(s) {
+  return s.replace(/ngg(?=[aeiou])/g, "ng").replace(/ngg/g, "nk").replace(/njj/g, "nj").replace(/rr/g, "tr")
+    .replace(/ndhir(?=[aeiou])/g, "ndr").replace(/nr/g, "ndr").replace(/iga$/, "ika").replace(/gsh/g, "ksh").replace(/mj/g, "ms")
+    .replace(/(?<=[aeiou])dh([ai])$/, "th$1").replace(/dh(?![aeiou])/g, "th").replace(/ndh$/, "nd").replace(/(?<=[aeiour])d$/, "t").replace(/(?<=[aeiou])b$/, "p");
+}
+
 export function parseName(text, { known = [], typed = false } = {}) {
   const caps = new Set((String(text || "").match(/\b[A-Z]{2,}\b/g) || []).map((w) => w.toLowerCase())); // "ABC Traders"
   let p = prep(text);
@@ -372,11 +497,12 @@ export function parseName(text, { known = [], typed = false } = {}) {
   const before = toks.slice();
   toks = trimWords(trimWords(toks, K.FILLERS), K.HONORIFICS);
   if (!toks.length && before.length === 1 && !K.FILLERS.has(before[0])) toks = before; // "Anna" on its own is the name
-  const numberWords = toks.filter((w) => w in EN_DIGIT || w in EN_TEEN || w in EN_TENS || TA_NUM.has(w)).length;
+  const alsoName = (w) => toks.length === 1 && NAME_IX.exact.has(phonKey(hasTamil(w) ? toLatin(w) : w)); // அஞ்சு (Anju) said alone
+  const numberWords = toks.filter((w) => (w in EN_DIGIT || w in EN_TEEN || w in EN_TENS || TA_NUM.has(w)) && !alsoName(w)).length;
   if (toks.length && (numberWords >= 2 || numberWords === toks.length)) return { error: "That sounded like a number. Please say the customer's name" };
   const notName = toks.filter((w) => K.SENTENCE_WORDS.has(w)).length + numberWords; // "one second please", "wait a minute"
   if (toks.length >= 2 && notName >= 2) return { error: "That sounded like a sentence. Please say only the customer's name", sentence: true };
-  if (toks.length && toks.every((w) => K.SENTENCE_WORDS.has(w))) return { error: "That sounded like a sentence. Please say only the customer's name", sentence: true };
+  if (toks.length && toks.every((w) => K.SENTENCE_WORDS.has(w)) && !alsoName(toks[0])) return { error: "That sounded like a sentence. Please say only the customer's name", sentence: true };
   if (toks.length && hasTamil(toks[toks.length - 1])) toks[toks.length - 1] = toks[toks.length - 1].replace(/(?:ன்னு|னு|தான்)$/, "");
   toks = toks.filter(Boolean);
   if (!toks.length) return { error: "Please say the customer's name" };
@@ -393,11 +519,11 @@ export function parseName(text, { known = [], typed = false } = {}) {
     if (K.LETTER_NAMES[w]) { out.push(K.LETTER_NAMES[w] + "."); continue; }
     if (/^[a-z]$/.test(w)) { out.push(w.toUpperCase() + "."); continue; }
     if (w === "and" && business) { out.push("&"); continue; }
-    if (hasTamil(w)) { const lat = toLatin(w); out.push(fix(lat, true) || cap(lat.toLowerCase())); continue; }
+    if (hasTamil(w)) { const lat = toLatin(w); out.push(fix(lat, true) || cap(nameSpelling(lat.toLowerCase()))); continue; }
     if (!typed) {
       // "sent hill" → Senthil: two words that are not names but together sound like one
       const nx = toks[k + 1];
-      if (nx && /^[a-z]{2,}$/.test(nx) && !NAME_IX.has.has(w) && !NAME_IX.has.has(nx)) {
+      if (nx && /^[a-z]{2,}$/.test(nx) && !(NAME_IX.has.has(w) && NAME_IX.has.has(nx))) {
         const joined = fix(w + nx, false);
         if (joined) { out.push(joined); k++; continue; }
       }

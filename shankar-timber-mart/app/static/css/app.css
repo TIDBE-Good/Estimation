@@ -960,3 +960,7 @@ img { max-width: 100%; }
   body.kb-open .sticky-bar { bottom: 0; }
   body.kb-open .req-count-bar { bottom: 12px; }
 }
+
+/* voice questions: the status line keeps a fixed two-line space so the pictures below never move when it changes */
+.vw-status { min-height: 2.8em; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  line-clamp: 2; overflow: hidden; }

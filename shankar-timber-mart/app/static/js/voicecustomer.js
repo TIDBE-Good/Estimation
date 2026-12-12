@@ -128,6 +128,7 @@ const colourFrom = (text, data = {}) => brain.parseColour(text, { choices: colou
 // ---------------------------------------------------------------- questions
 const SKIP = /^(skip|no|none|nothing|nil|not available|n\/?a|no gst|illa|illai|venam|vendam|இல்லை|வேண்டாம்|next)$/i;
 const KEEP = /^(next|ok|okay|correct|right|yes|fine|சரி)$/i;
+const DONE_TICKING = /^(?:that'?s all|thats it|that is all|done|finish(?:ed)?|enough|ok|okay|ok next|no more|nothing else|pothum|podhum|அவ்வளவு ?தான்|போதும்|முடிஞ்சது|சரி|ஓகே)$/i;
 const SAME = /^(same|same as (mobile|phone|billing|above)( number| address)?|same (number|address)|yes|ok|okay|athe|அதே|ஆமா|ஆம்)$/i;
 
 /** "10" → 10, "ten" → 10, "twenty five" → 25, "இருபத்தஞ்சு" → 25 (null when no number is heard) */
@@ -155,8 +156,8 @@ const STEPS = [
     parse: (t) => brain.parseCity(t, { known: vocabulary("city") }) },
   { key: "req_product_type", label: "Product type", section: "Product", q: "What type of product does the customer need? Tap a picture, or say it.",
     ta: "என்ன வகை பொருள் வேண்டும்? படத்தைத் தொடுங்கள்.", required: true, picker: "art", choices: categoryChoices, parse: productTypeFrom, listen: { silenceMs: 1400 } },
-  { key: "req_product", label: "Product", section: "Product", multi: true, q: "Which models? Tap every picture the customer wants, then Next. Or say the product name.",
-    ta: "எந்த மாடல்கள்? வேண்டிய எல்லா படங்களையும் தொடுங்கள், பிறகு Next.",
+  { key: "req_product", label: "Product", section: "Product", q: "Which model? Tap the picture, or say the product name.",
+    ta: "எந்த மாடல்? படத்தைத் தொடுங்கள், அல்லது பெயரைச் சொல்லுங்கள்.",
     required: true, picker: "art", choices: productChoices, parse: productFrom, listen: { silenceMs: 1200 } },
   { key: "req_size", label: "Size", section: "Product", q: "What size? Tap a size, or say it, for example 8 by 4 feet.", ta: "என்ன அளவு? உதாரணம்: 8 க்கு 4 அடி.",
     required: true, when: (d) => sizeChoices(d).length > 0, picker: "size", choices: sizeChoices, parse: (t, d) => sizeFrom(t, d) },
@@ -336,7 +337,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       <div class="ta muted" lang="ta" style="margin-bottom:14px">${esc(s.ta)}</div>
       ${filled.length ? `<div class="vw-got small">${icon("check")}<span>Got from what you said: ${filled.map((k) => `<b>${esc(STEPS[stepOf(k)].label)}</b> ${esc(k === "phone" ? brain.spacedDigits(data[k]) : data[k])}`).join(" · ")}</span></div>` : ""}
       <button class="mic-big" data-mic aria-label="Speak the answer">${icon("mic")}</button>
-      <div class="center small muted" data-status role="status">${speechSupported() ? "" : "Voice works in Chrome or Edge — type the answer below."}</div>
+      <div class="center small muted vw-status" data-status role="status">${speechSupported() ? "" : "Voice works in Chrome or Edge — type the answer below."}</div>
       ${speechSupported() ? `<div class="center tiny muted vw-cmds">Say “go back”, “repeat”, “change the mobile number” or “help” any time</div>` : ""}
       ${lang === "ta-IN" && talk && !pickVoice("ta-IN") ? `<div class="warn-box small" style="margin-top:8px">${icon("info")}<div>This device has no <b>Tamil voice</b>, so questions are read out in English. Your Tamil answers are still understood.
         To hear Tamil: on Android, Settings → Text-to-speech → install Tamil; on Windows, Settings → Time &amp; language → Speech → add Tamil.</div></div>` : ""}
@@ -358,13 +359,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     box.querySelector("[data-back]").addEventListener("click", () => show(prevIdx(i)));
     box.querySelector("[data-same]")?.addEventListener("click", () => accept(s.same(data)));
     box.querySelector("[data-next]").addEventListener("click", () => {
-      if (s.multi && ticked.length) { // the first ticked model now, the others after it
-        if (ticked.length > 1) lastHeard = null;
-        queue = [...ticked.slice(1).map((name) => ({ req_product: name })), ...queue];
-        const first = ticked[0];
-        ticked = [];
-        return handle(first, true);
-      }
+      if (s.multi && ticked.length) return goOnWithTicked();
       handle(input.value, true);
     });
     if (s.multi) { // several models at once: each tap ticks / unticks; Next goes on with all of them
@@ -385,7 +380,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
         ticked = ticked.includes(v) ? ticked.filter((x) => x !== v) : [...ticked, v];
         b.setAttribute("aria-pressed", String(ticked.includes(v)));
         stopAll(); setMic(false);
-        status(ticked.length ? `✓ ${ticked.length} chosen: ${ticked.join(", ")} — tap more, or tap Next` : "Tap every model the customer wants, then Next.");
+        status(tickedNote());
         showTicks();
       }));
     } else {
@@ -495,12 +490,17 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       if (cmd && !(s.key === "more" && cmd.cmd === "next")) return command(cmd);
     }
     if (s.key === "more") return answerMore(t, typed);
-    if (s.multi && !typed && ticked.length && t) { // spoken while ticking: add it to the ticks
-      const r = s.parse(t, data);
-      if (r.error) return retry(r.error, r);
-      if (!ticked.includes(r.value)) ticked.push(r.value);
+    if (s.multi && !typed && t) { // a model said aloud is ticked like a tap; only Next / "next" goes on to the next question
+      if (ticked.length && DONE_TICKING.test(l.replace(/[’]/g, "'").replace(/[.!?,\s]+$/, "").trim())) return goOnWithTicked();
+      const onScreen = new Set((s.choices ? s.choices(data) : []).map((c) => c.value));
+      let names = brain.understand(t, brainCtx({ step: s.key, categoryName: data.req_product_type })).products
+        .map((x) => x.req_product).filter((n) => n && onScreen.has(n));
+      if (!names.length) { const r = s.parse(t, data); if (r.error) return retry(r.error, r); names = [r.value]; }
+      for (const n of names) if (!ticked.includes(n)) ticked.push(n);
       tickView && tickView();
-      return status(`✓ ${ticked.length} chosen: ${ticked.join(", ")} — tap more, or tap Next`);
+      setError("");
+      status(tickedNote());
+      return say(ta() ? "சரி. இன்னும் வேண்டுமா? அல்லது next சொல்லுங்கள்." : "Ticked. Say another one, or say next.", () => { if (autoMic) listen(); });
     }
     if (s.same && !typed && SAME.test(l)) return accept(s.same(data));
     if (KEEP.test(l) && data[s.key] && !typed) return accept(data[s.key]);
@@ -611,6 +611,17 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     return uniq.length ? (ta() ? "சரி. " : "Got it. ") + uniq.join(". ") + ". " : "";
   }
 
+  /** "Which models?": go on with every ticked model — the first now, the others after it. */
+  function goOnWithTicked() {
+    stopAll(); setMic(false);
+    if (ticked.length > 1) lastHeard = null;
+    queue = [...ticked.slice(1).map((name) => ({ req_product: name })), ...queue];
+    const first = ticked[0];
+    ticked = [];
+    return handle(first, true);
+  }
+  const tickedNote = () => (ticked.length ? `✓ ${ticked.length} chosen — tap more, or tap Next` : "Tap every model the customer wants, then Next.");
+
   // ------------------------------------------------------------ spoken commands
   function command(c) {
     const s = STEPS[i];
@@ -625,6 +636,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       products.length = 0; queue = []; ticked = []; answered.clear(); autoFilled.clear(); toSummary = false;
       return show(0, { prefix: talk ? (ta() ? "சரி, முதலில் இருந்து. " : "Okay, starting again. ") : "" });
     }
+    if (c.cmd === "next" && s.multi && ticked.length) return goOnWithTicked(); // "next" / "that's all" with models ticked
     if (c.cmd === "next") return data[s.key] ? accept(data[s.key]) : retry(`${s.label} is needed`);
     if (c.cmd === "change") {
       if (PROD_KEYS.includes(c.field) && !hasCurrent() && products.length) { // a product already finished: bring the last one back
