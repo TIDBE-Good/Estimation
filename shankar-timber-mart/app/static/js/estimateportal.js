@@ -256,6 +256,11 @@ export async function renderEstimatePortal(ctx) {
       it.length = String(round3(sz.a * FT[sz.unit]));
       if (p.pricing_basis === "sqft") it.width = String(round3(sz.b * FT[sz.unit]));
     }
+    // nothing said: start from the product's first standard size / a common timber size (all editable)
+    const std = p.options?.sizes?.[0];
+    if (it.length == null && p.pricing_basis === "sqft" && std) { it.length = String(std[0]); it.width = String(std[1]); }
+    if (it.length == null && p.pricing_basis === "cft") { it.length = "8"; it.width = "6"; it.thickness = "2"; }
+    if (it.length == null && p.pricing_basis === "rft") it.length = "7";
     return it;
   }
   function specsFor(p, colour) {

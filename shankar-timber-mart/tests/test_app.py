@@ -921,3 +921,31 @@ def test_active_company_env_locks_deployment(admin, app, monkeypatch):
     assert admin.req("post", f"/api/admin/companies/{first}/activate").status_code == 409
     monkeypatch.setenv("ACTIVE_COMPANY", "No Such Company")  # unknown: falls back to the normal active company
     assert admin.ok("get", "/api/public-meta")["company"]["company_id"] == first
+
+
+def test_sample_prices_make_every_product_billable(tmp_path, monkeypatch):
+    """With SAMPLE_PRICES on, staff can price every product and option straight away, once per database."""
+    monkeypatch.setenv("INSTANCE_DIR", str(tmp_path))
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    app = create_app({"TESTING": True, "SAMPLE_PRICES": True})
+    admin = Client(app)
+    assert admin.login("admin", "Admin@123").status_code == 200
+    emp = make_employee(admin, app)
+    cust = new_customer(emp)
+    dims = {"sqft": {"length": 7, "width": 3}, "cft": {"length": 8, "width": 6, "thickness": 2},
+            "rft": {"length": 7}, "unit": {}}
+    for p in admin.ok("get", "/api/catalog?all=1")["products"]:
+        for v in (p["variants"] or [None]):
+            item = {"product_id": p["id"], "qty": 1, **dims[p["pricing_basis"]]}
+            if v:
+                item["variant_id"] = v["id"]
+            r = emp.req("post", "/api/calc", {"customer_id": cust["id"], "items": [item]})
+            assert r.status_code == 200, (p["name"], v and v["name"], r.get_json())
+            assert r.get_json()["items"][0]["rate"] > 0
+    ply = product(admin, "Commercial Plywood")
+    assert {v["name"]: v["effective"]["price"] for v in ply["variants"]}["18 mm"] == 88
+    assert product(admin, "UPVC Window")["options"]["sizes"][0] == [4, 4]
+    # applied once only: an admin change survives a restart
+    admin.ok("put", "/api/admin/price-list", {"products": [{"product_id": ply["id"], "price": 99}]})
+    create_app({"TESTING": True, "SAMPLE_PRICES": True})
+    assert product(admin, "Commercial Plywood")["price"] == 99

@@ -65,8 +65,9 @@ def migrate(conn):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER")
 
 
-def bootstrap_database(path, admin_password=None, upload_dir=None):
-    """Create tables, seed the catalogue and the first admin account if missing."""
+def bootstrap_database(path, admin_password=None, upload_dir=None, sample_prices=False):
+    """Create tables, seed the catalogue and the first admin account if missing.
+    sample_prices: give every product a ready-made demo rate once (see sample_prices.py)."""
     from .auth import hash_password
     from .seed import seed_catalogue
     conn = connect(path)
@@ -82,6 +83,9 @@ def bootstrap_database(path, admin_password=None, upload_dir=None):
             seed_catalogue(conn)
         from .settings_store import migrate_companies
         migrate_companies(conn, upload_dir)
+        if sample_prices:
+            from .sample_prices import sample_prices_once
+            sample_prices_once(conn)
         if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
             pw = admin_password or os.environ.get("ADMIN_PASSWORD") or DEFAULT_ADMIN_PASSWORD
             conn.execute("INSERT INTO users(username, full_name, role, password_hash, created_at) VALUES (?,?,?,?,?)",
@@ -141,7 +145,8 @@ def create_app(test_config=None):
     app.json.sort_keys = False
     app.json.ensure_ascii = False
 
-    bootstrap_database(app.config["DATABASE"], upload_dir=app.config["UPLOAD_DIR"])
+    bootstrap_database(app.config["DATABASE"], upload_dir=app.config["UPLOAD_DIR"],
+                       sample_prices=app.config.get("SAMPLE_PRICES", not app.config.get("TESTING")))
     if not app.config.get("TESTING"):
         try:
             auto_backup(app.config["DATABASE"], app.config["BACKUP_DIR"])

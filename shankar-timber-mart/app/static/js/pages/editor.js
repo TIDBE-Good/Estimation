@@ -247,6 +247,9 @@ export async function render(ctx) {
     const basis = p.pricing_basis;
     const sizes = p.options?.sizes || [];
     if (basis === "sqft" && it.length == null && sizes.length) { it.length = sizes[0][0]; it.width = sizes[0][1]; }
+    // a common size to start from (editable), so a line never fails for an empty measurement
+    if (basis === "cft" && it.length == null) { it.length = 8; it.width = 6; it.thickness = 2; }
+    if (basis === "rft" && it.length == null) it.length = 7;
     if (p.variants.length === 1 && !it.variant_id) it.variant_id = p.variants[0].id;
     const optKeys = Object.keys(p.options || {}).filter((k) => k !== "sizes");
     const rangeMode = p.price_mode === "range";

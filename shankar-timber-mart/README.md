@@ -40,7 +40,7 @@ A yellow banner reminds you to **change the default password** (My Account → C
 
 ### First things the admin should do
 1. **Company Settings:** add the company GSTIN, bank/UPI details and terms. The logo is already set; you can upload another.
-2. **Price List:** enter the real prices. **No prices are pre-filled.** Staff cannot bill a product until it has a price.
+2. **Price List:** every product starts with a **sample rate** and standard sizes, so a demo can bill straight away (set once per database; see `app/sample_prices.py`). Replace them with your real prices. `python manage.py sample-prices` puts the sample rates back.
 3. **Staff & Users:** create a login for each employee and tick what they may do.
 
 ---
@@ -173,6 +173,7 @@ python manage.py create-user USERNAME "Full Name" [--admin]
 python manage.py reset-password USERNAME         # also re-activates the account
 python manage.py backup [PATH]
 python manage.py demo                            # demo data (use a demo DATABASE_PATH!)
+python manage.py sample-prices                   # reset every product to the sample rates
 ```
 
 ## 8. Configuration (`.env`)

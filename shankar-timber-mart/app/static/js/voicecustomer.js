@@ -151,9 +151,7 @@ const STEPS = [
   { key: "phone", label: "Mobile", q: "What is the mobile number?", ta: "கைபேசி எண் என்ன?", required: true, numeric: true, digits: "phone",
     listen: { silenceMs: 2000, keepAlive: true, doneWhen: (t, o) => !!brain.parsePhone(t, o).value },
     parse: (t, d, o = {}) => brain.parsePhone(t, { partial: o.partial || "" }) },
-  { key: "address", label: "Address", section: "Address", q: "What is the address? Say the door number and street.", ta: "முகவரி என்ன? கதவு எண், தெரு சொல்லுங்கள்.", required: true, long: true,
-    listen: { silenceMs: 2200, keepAlive: true }, parse: (t) => brain.parseAddress(t, { known: vocabulary("city") }) },
-  { key: "city", label: "City / Town", section: "Address", q: "Which city or town?", ta: "எந்த ஊர்?", required: true, hints: () => brain.HINT_PLACES,
+  { key: "city", label: "City / Town", section: "Place", q: "Which city or town?", ta: "எந்த ஊர்?", required: true, hints: () => brain.HINT_PLACES,
     parse: (t) => brain.parseCity(t, { known: vocabulary("city") }) },
   { key: "req_product_type", label: "Product type", section: "Product", q: "What type of product does the customer need? Tap a picture, or say it.",
     ta: "என்ன வகை பொருள் வேண்டும்? படத்தைத் தொடுங்கள்.", required: true, picker: "art", choices: categoryChoices, parse: productTypeFrom, listen: { silenceMs: 1400 } },
@@ -175,7 +173,7 @@ const STEPS = [
 ];
 /** The answers that belong to one product (asked again for each product). */
 const PROD_KEYS = ["req_product_type", "req_product", "req_size", "req_colour", "est_variant", "est_qty"];
-const CUSTOMER_KEYS = ["name", "phone", "address", "city"];
+const CUSTOMER_KEYS = ["name", "phone", "city"];
 const HELP = "You can answer, or say: go back, repeat, change the mobile number, change the size, start again, or stop.";
 const HELP_TA = "பதில் சொல்லுங்கள். அல்லது: பின்னால், மறுபடியும், நம்பர் மாத்து, நிறுத்து.";
 
@@ -227,7 +225,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
   // learning: what the engine heard on this question → compared with the answer finally accepted
   let lastHeard = null; // { step, heard, result, recalled }
   const heardLog = {};   // per question: what the engine heard and what was accepted — a later fix (Back / summary) teaches it
-  const LEARNABLE = new Set(["name", "address", "city", "req_product_type", "req_product", "req_size", "req_colour", "est_variant"]);
+  const LEARNABLE = new Set(["name", "city", "req_product_type", "req_product", "req_size", "req_colour", "est_variant"]);
   const autoFilled = new Set(); // answers picked out of a longer sentence: their questions are skipped (Back still shows them)
   let phonePartial = "", partTries = 0; // digits of a mobile number said in two goes
   let carry = {};               // said before the product was known ("18 mm plywood" → 18 mm once the product is chosen)
@@ -548,7 +546,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     const others = u.found.filter((k) => k !== mine && !u.guessed.includes(k)); // a guessed name is not taken on another question
     if (!others.length && !(mine === "products" && u.products.length > 1)) return false;
     const got = [];
-    for (const k of ["name", "phone", "address", "city", "pincode"]) {
+    for (const k of ["name", "phone", "city", "pincode"]) {
       if (k === s.key || !u[k] || u.guessed.includes(k)) continue;
       if (data[k] && !autoFilled.has(k)) continue; // never replace what the person answered
       data[k] = u[k]; answered.add(k); autoFilled.add(k); got.push(k);

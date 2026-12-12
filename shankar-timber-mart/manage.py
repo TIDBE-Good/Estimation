@@ -112,6 +112,16 @@ def cmd_backup(args):
     print("Backup written to", path)
 
 
+def cmd_sample_prices(args):
+    from app.sample_prices import apply_sample_prices
+    app = create_app()
+    conn = connect(app.config["DATABASE"])
+    conn.execute("BEGIN IMMEDIATE")
+    n = apply_sample_prices(conn)
+    conn.execute("COMMIT")
+    print(f"Sample rates and sizes set for {n} products (change them any time in Price List).")
+
+
 def cmd_demo(args):
     from demo_data import load_demo
     load_demo(create_app())
@@ -127,6 +137,8 @@ def main():
     r.set_defaults(fn=cmd_run)
     sub.add_parser("init").set_defaults(fn=cmd_init)
     sub.add_parser("demo").set_defaults(fn=cmd_demo)
+    sub.add_parser("sample-prices", help="set ready-made demo rates for every product (overwrites prices)"
+                   ).set_defaults(fn=cmd_sample_prices)
     c = sub.add_parser("create-user")
     c.add_argument("username")
     c.add_argument("full_name")
