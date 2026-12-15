@@ -40,5 +40,6 @@ if "%code%"=="4" ( pause & exit /b 4 )
 if "%code%"=="5" ( rmdir /s /q node_modules & echo Run this again to install WhatsApp afresh. & pause & exit /b 5 )
 if "%code%"=="1" if not exist "%DATA_DIR%\sender.config.json" ( pause & exit /b 1 )
 echo The sender stopped (code %code%). Starting again in 10 seconds - close this window to stop it.
-timeout /t 10 /nobreak >nul
+rem (ping waits 10 seconds; "timeout" does not work when started without a window)
+ping -n 11 127.0.0.1 >nul
 goto run
