@@ -3,7 +3,8 @@
 import { api } from "../api.js";
 import { applyPalette, reloadMeta, switchCompany } from "../app.js";
 import { icon } from "../icons.js";
-import { busy, confirmDialog, digitAttrs, esc, field, formData, modal, showError, store, toast } from "../ui.js";
+import { busy, confirmDialog, digitAttrs, errToast, esc, field, formData, modal, setFieldError, showError, store, toast } from "../ui.js";
+import { mountSender } from "./wa_sender.js";
 
 // light-mode colours of each theme for the preview swatches: [main, accent, background, sidebar]
 const SWATCH = {
@@ -19,6 +20,7 @@ const SWATCH = {
 export async function render(ctx) {
   const { root } = ctx;
   let editId = null; // company being edited (null = the active one)
+  let goTo = ctx.query?.section;  // e.g. "whatsapp" from the Follow-ups page: scroll to that part once
   let data = null; // { companies, active_id, themes, settings, company_id, is_active }
   const savedPalette = () => store.meta?.settings?.theme || "teak";
   // a theme tried on the active company but not saved goes back when leaving the page
@@ -58,7 +60,7 @@ export async function render(ctx) {
       ${icon(data.is_active ? "check" : "info")}
       <span style="flex:1;min-width:200px">Editing <b>${esc(editing.name || s.company_name)}</b>${data.is_active ? " — the active company." : " — not active. Its details are used only after you make it active."}</span>
       ${data.is_active || data.locked ? "" : `<button type="button" class="btn btn-primary" data-activate>${icon("check")} Make active</button>`}
-      ${!data.is_active && many ? `<button type="button" class="btn btn-ghost" data-delete>${icon("trash")} Delete</button>` : ""}
+      ${many && !(data.locked && data.is_active) ? `<button type="button" class="btn btn-ghost co-delete" data-delete>${icon("trash")} Delete company</button>` : ""}
     </div>
 
     <form class="stack" novalidate style="margin-top:16px">
@@ -71,6 +73,7 @@ export async function render(ctx) {
       ${field({ name: "pincode", label: "Pincode", value: s.pincode, attrs: digitAttrs("6") })}
       ${field({ name: "state", label: "State (decides CGST+SGST vs IGST)", type: "select", value: s.state, options: states })}
       ${field({ name: "phones", label: "Phone numbers", value: s.phones, placeholder: "98422 12578, 98422 12576", hint: "Numbers only. Separate two numbers with a comma.", attrs: digitAttrs("phones") })}
+      ${field({ name: "whatsapp_number", label: "WhatsApp number", type: "tel", value: s.whatsapp_number, placeholder: "98422 12578", hint: "The shop's WhatsApp mobile. Follow-up messages to customers go from this number.", attrs: digitAttrs("phone") + ' maxlength="13"' })}
       ${field({ name: "email", label: "Email", value: s.email, type: "email" })}
       ${field({ name: "website", label: "Website", value: s.website })}
       ${field({ name: "gstin", label: "Company GSTIN", value: s.gstin, hint: "Printed on every bill. Must match the state." })}
@@ -109,6 +112,7 @@ export async function render(ctx) {
       ${field({ name: "bank_ifsc", label: "IFSC", value: s.bank_ifsc })}${field({ name: "upi_id", label: "UPI ID", value: s.upi_id })}
     </div></div>
     <div class="btn-row end"><button class="btn btn-primary btn-lg" type="submit">${icon("check")} Save ${esc(editing.name || "settings")}</button></div></form>
+    <div class="card" style="margin-top:16px" id="whatsapp" data-wa-sender tabindex="-1"></div>
     <div class="card" style="margin-top:16px" data-voice-learning>
       <h3 style="margin-bottom:8px">${icon("mic")} Voice learning <small class="ta muted" lang="ta">குரல் கற்றல்</small></h3>
       <p class="muted" style="margin:0 0 10px">Every time someone corrects a misheard answer (English or Tamil), the voice assistant remembers it for the whole shop
@@ -148,18 +152,7 @@ export async function render(ctx) {
       try { await switchCompany(data.company_id); } catch (err) { showError(root, err); }
       // switchCompany re-draws the whole app (and this page) as the new company
     }));
-    root.querySelector("[data-delete]")?.addEventListener("click", async (e) => {
-      const name = data.settings.company_name;
-      if (!(await confirmDialog({ title: `Delete ${name}?`, message: "Its details, logo and theme will be removed. Customers and products are not affected. A company that already has estimates, bills or receipts cannot be deleted.", ok: "Delete", danger: true }))) return;
-      busy(e.currentTarget, async () => {
-        try {
-          await api.del(`/api/admin/companies/${data.company_id}`);
-          toast(`${name} deleted`, "ok");
-          await refreshChrome();
-          await reload(null);
-        } catch (err) { showError(root, err); }
-      });
-    });
+    root.querySelector("[data-delete]")?.addEventListener("click", () => deleteCompany());
 
     // live preview of a theme (only for the active company: the screens belong to it)
     form.querySelectorAll("[name=theme]").forEach((r) => r.addEventListener("change", () => {
@@ -206,6 +199,19 @@ export async function render(ctx) {
       } catch (err) { showError(root, err); }
     });
 
+    const wa = root.querySelector("[data-wa-sender]");
+    mountSender(wa);
+    if (goTo === "whatsapp") {
+      goTo = null;
+      const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      requestAnimationFrame(() => {
+        wa.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+        wa.focus({ preventScroll: true });
+        wa.classList.add("card-flash");
+        setTimeout(() => wa.classList.remove("card-flash"), 2200);
+      });
+    }
+
     const vbox = root.querySelector("[data-voice-learning]");
     const showLearned = () => api.get("/api/voice/memory").then((d) => {
       vbox.querySelector("[data-learned]").textContent = `${d.learned} correction${d.learned === 1 ? "" : "s"} learned · ${d.vocabulary.city.length} cities · ${d.vocabulary.name.length} recent customer names`;
@@ -214,6 +220,52 @@ export async function render(ctx) {
     vbox.querySelector("[data-forget]").addEventListener("click", async (e) => {
       if (!(await confirmDialog({ title: "Forget everything learned?", message: "The voice assistant will forget all corrections. Your customers and products are not affected.", ok: "Forget", danger: true }))) return;
       busy(e.currentTarget, async () => { const r = await api.del("/api/voice/memory"); toast(`Forgot ${r.forgotten} corrections`, "ok"); showLearned(); });
+    });
+  }
+
+  /** Delete the company being edited, with everything it issued (after showing exactly what goes). */
+  async function deleteCompany() {
+    const cid = data.company_id;
+    let u;
+    try { u = await api.get(`/api/admin/companies/${cid}/usage`); } catch (err) { showError(root, err); return; }
+    if (u.blocked) { errToast(new Error(u.blocked)); return; }
+    const plural = (n, one, many) => `<b>${n}</b> ${n === 1 ? one : many}`;
+    const docs = [u.estimates && plural(u.estimates, "estimate", "estimates"), u.invoices && plural(u.invoices, "bill (invoice)", "bills (invoices)"),
+      u.receipts && plural(u.receipts, "payment receipt", "payment receipts")].filter(Boolean);
+    const has = docs.length > 0;
+    const others = data.companies.filter((c) => c.id !== cid);
+    const m = modal({
+      title: `${icon("trash")} Delete ${esc(u.name)}?`, size: "narrow",
+      body: `<p style="margin-top:0">This removes the company <b>${esc(u.name)}</b> — its details, logo, colour theme and bill numbering.</p>
+        ${has ? `<div class="banner warn co-del-warn">${icon("alert")}<div>It also <b>permanently deletes</b> everything issued under it:
+            <ul>${docs.map((d) => `<li>${d}</li>`).join("")}</ul>
+            with their payments, follow-ups and waiting WhatsApp messages. They leave the reports, GST figures and customer balances.</div></div>`
+          : `<p class="muted">It has no estimates, bills or receipts.</p>`}
+        <p class="small muted">Customers, products and prices are shared by all companies and are not touched.
+          ${u.is_active ? ` <b>${esc(others[0]?.name || "Another company")}</b> becomes the active company.` : ""}
+          ${has && u.backup ? " A backup copy of all data is saved first, in the <span class='kbd'>instance/backups</span> folder." : ""}</p>
+        ${has ? field({ name: "confirm_name", label: `To confirm, type the company name: ${u.name}`, attrs: 'autocomplete="off" spellcheck="false"' }) : ""}`,
+      foot: `<button class="btn" data-close>${icon("x")} Cancel</button><button class="btn btn-danger" data-ok ${has ? "disabled" : ""}>${icon("trash")} Delete company</button>`,
+    });
+    const ok = m.el.querySelector("[data-ok]");
+    const input = m.el.querySelector("[name=confirm_name]");
+    const same = () => !input || input.value.trim().toLocaleLowerCase() === u.name.trim().toLocaleLowerCase();
+    input?.addEventListener("input", () => { ok.disabled = !same(); });
+    input?.focus();
+    ok.addEventListener("click", async () => {
+      if (!same()) return;
+      ok.disabled = true;
+      try {
+        const r = await api.del(`/api/admin/companies/${cid}`, { confirm_name: input ? input.value.trim() : "" });
+        m.close(true);
+        toast(`${u.name} deleted${has ? " with its estimates, bills and receipts" : ""}`, "ok");
+        if (r.was_active) { await switchCompany(r.active_id); return; }   // the whole app now shows the next company
+        await refreshChrome();
+        await reload(null);
+      } catch (err) {
+        ok.disabled = false;
+        if (err.field) setFieldError(m.el, err.field, err.message); else errToast(err);
+      }
     });
   }
 

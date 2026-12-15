@@ -164,6 +164,12 @@ CREATE TABLE IF NOT EXISTS estimates (
     updated_at       TEXT,
     invoice_id       INTEGER REFERENCES invoices(id),
     cancelled_reason TEXT,
+    followup_stopped_at TEXT,                             -- WhatsApp follow-ups stopped by hand (not interested ...)
+    followup_stopped_by INTEGER REFERENCES users(id),
+    followup_auto_at TEXT,                                -- automatic WhatsApp follow-up started (NULL = by hand)
+    followup_auto_by INTEGER REFERENCES users(id),
+    followup_lang    TEXT,                                -- en / ta: language of the automatic messages
+    followup_start   TEXT,                                -- day 1 of the WhatsApp follow-up (NULL = not started)
     is_deleted       INTEGER NOT NULL DEFAULT 0,
     deleted_by       INTEGER REFERENCES users(id),
     deleted_at       TEXT
@@ -308,6 +314,65 @@ CREATE TABLE IF NOT EXISTS voice_memory (
     updated_at TEXT NOT NULL,
     UNIQUE (kind, heard)
 );
+
+-- WhatsApp follow-up of an estimate not yet billed: one message a day for 7 days after the estimate date
+CREATE TABLE IF NOT EXISTS estimate_followups (
+    id          INTEGER PRIMARY KEY,
+    estimate_id INTEGER NOT NULL REFERENCES estimates(id),
+    day         INTEGER NOT NULL CHECK (day BETWEEN 1 AND 7),
+    lang        TEXT,
+    sent_at     TEXT NOT NULL,
+    sent_by     INTEGER REFERENCES users(id),
+    UNIQUE (estimate_id, day)
+);
+
+-- Automatic follow-ups: messages waiting for the WhatsApp sender program (whatsapp-sender/) on the shop computer
+CREATE TABLE IF NOT EXISTS whatsapp_outbox (
+    id          INTEGER PRIMARY KEY,
+    estimate_id INTEGER NOT NULL REFERENCES estimates(id),
+    day         INTEGER NOT NULL,
+    phone       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    lang        TEXT,
+    status      TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','sending','sent','failed','cancelled')),
+    error       TEXT,
+    created_by  INTEGER REFERENCES users(id),
+    created_at  TEXT NOT NULL,
+    claimed_at  TEXT,
+    sent_at     TEXT,
+    wa_id       TEXT,                       -- WhatsApp's id of the sent message (its ticks are matched on it)
+    ack         INTEGER NOT NULL DEFAULT 0, -- ticks: 1 sent ✓, 2 delivered ✓✓, 3 read (blue ✓✓)
+    delivered_at TEXT,
+    seen_at     TEXT,
+    UNIQUE (estimate_id, day)
+);
+-- (its index on wa_id is made in app/__init__.py migrate(): older databases get the column there first)
+
+-- One-to-one WhatsApp chat with a customer (Follow-ups → a customer → chat): messages typed in the app (out, sent by
+-- the WhatsApp sender program) and the customer's replies (in). phone = 91 + 10 digits. wa_id = WhatsApp's message id.
+CREATE TABLE IF NOT EXISTS whatsapp_chat (
+    id          INTEGER PRIMARY KEY,
+    phone       TEXT NOT NULL,
+    direction   TEXT NOT NULL CHECK (direction IN ('in','out')),
+    body        TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('queued','sending','sent','failed','cancelled')),
+    error       TEXT,
+    wa_id       TEXT UNIQUE,
+    estimate_id INTEGER REFERENCES estimates(id),
+    created_by  INTEGER REFERENCES users(id),
+    created_at  TEXT NOT NULL,
+    claimed_at  TEXT,
+    sent_at     TEXT,
+    read_at     TEXT,                       -- in: opened in the app (or read on the company phone)
+    ack         INTEGER NOT NULL DEFAULT 0, -- out: ticks, 1 sent ✓, 2 delivered ✓✓, 3 read (blue ✓✓)
+    delivered_at TEXT,
+    seen_at     TEXT,
+    remote_jid  TEXT,                       -- in: the chat's WhatsApp address, to send the customer a read receipt
+    receipt_at  TEXT,                       -- in: when the customer was shown blue ticks for it
+    file_name   TEXT,                       -- out: a PDF sent with the message (the text is its caption)
+    file_ref    TEXT                        -- out: which document it is, e.g. invoice:12
+);
+CREATE INDEX IF NOT EXISTS ix_whatsapp_chat_phone ON whatsapp_chat(phone, id);
 
 CREATE TABLE IF NOT EXISTS login_attempts (
     id         INTEGER PRIMARY KEY,

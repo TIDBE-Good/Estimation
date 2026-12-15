@@ -20,7 +20,12 @@ export function prep(text) {
   t = t.replace(/(\d)(?!(?:st|nd|rd|th)\b)(?=[a-z஀-௿])/g, "$1 ").replace(/([a-z஀-௿])(?=\d)/g, "$1 ");
   t = t.replace(/(\d)\.(?=\d)/g, "$1\u0001").replace(/(\d)\s*\/\s*(?=\d)/g, "$1\u0002");
   t = t.replace(/[^\p{L}\p{M}\p{N}\u0001\u0002\s]/gu, " ");
-  return t.replace(/\u0001/g, ".").replace(/\u0002/g, "/").replace(/\s+/g, " ").trim();
+  t = t.replace(/\u0001/g, ".").replace(/\u0002/g, "/").replace(/\s+/g, " ").trim();
+  // "ten" in an Indian accent is often written "then" / "than": a count when "sheets", "nos", "pieces" … follows
+  // ("then sheets of 18 mm plywood" = 10 sheets; "plywood and then doors", "tin sheets" are left alone)
+  // the same in Tamil: பத்து (10) heard as பாத்து before சீட், நம்பர், பீஸ் …
+  return t.replace(/(?<!\band )\b(?:then|than|den) (?=(?:sheets|sheeps|nos|numbers?|pieces?|pcs|pc|units|sets|bundles|lengths)\b)/g, "10 ")
+    .replace(/(?<=^|\s)பாத்து (?=(?:ஷீட்|சீட்|ஷீட்ஸ்|சீட்ஸ்|நம்பர்|பீஸ்|பீசு|செட்|யூனிட்)(?:\s|$))/g, "10 ");
 }
 const words = (t) => (t ? t.split(" ").filter(Boolean) : []);
 const cap = (w) => (w ? w[0].toUpperCase() + w.slice(1) : w);

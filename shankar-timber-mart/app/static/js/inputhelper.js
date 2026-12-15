@@ -6,6 +6,7 @@ import { startListening, speechSupported } from "./assistant.js";
 import { toast } from "./ui.js";
 import * as brain from "./voicebrain.js";
 import { vocabulary } from "./voicelearn.js";
+import { bothLanguages } from "./mic.js";
 
 const TYPES = new Set(["text", "tel", "number", "email", "search", ""]);
 let pill = null, target = null, rec = null;
@@ -80,20 +81,35 @@ function dictate(btn) {
   const field = el.name || "";
   const long = field === "address" || field === "delivery_address" || el.tagName === "TEXTAREA";
   const startedWith = el.type === "tel" && /^\d{1,9}$/.test(el.value) ? el.value : ""; // the first part of a number said before
+  const lang = localStorage.getItem("stm_voice_lang") || "en-IN";
   rec = startListening({
-    lang: localStorage.getItem("stm_voice_lang") || "en-IN", continuous: false,
+    lang, continuous: false,
+    alsoLang: bothLanguages() ? (lang === "ta-IN" ? "en-IN" : "ta-IN") : "", // a number said in the other language
+    onLevel: (v) => { if (rec) { btn.classList.add("metered"); btn.style.setProperty("--lvl", v.toFixed(3)); } },
     silenceMs: el.type === "tel" ? 1800 : long ? 2000 : 0, // numbers and addresses: keep listening through short pauses
     doneWhen: el.type === "tel" ? (t) => !!brain.parsePhone(t, { partial: startedWith }).value : null,
     keepAlive: el.type === "tel" || long, // phones that stop at the first pause listen on
     onText: () => {},
-    onEnd: (text) => {
-      btn.classList.remove("live"); rec = null;
+    onEnd: (text, alts = []) => {
+      btn.classList.remove("live", "metered"); rec = null;
       if (!text) return;
-      fillFromSpeech(el, field, text, numeric, startedWith);
+      fillFromSpeech(el, field, numberHeard(el, field, text, alts, startedWith), numeric, startedWith);
       el.focus();
     },
-    onError: (msg) => { btn.classList.remove("live"); rec = null; toast(msg, "err"); },
+    onError: (msg) => { btn.classList.remove("live", "metered"); rec = null; toast(msg, "err"); },
   });
+}
+
+/** A mobile number, pincode or quantity: the first hearing that is one — the chosen language's, else the other's
+ *  (digits said in Tamil with English chosen). Any other box: what was heard. */
+function numberHeard(el, field, text, alts, partial) {
+  const isPhone = el.type === "tel" || /^(phone|whatsapp|mobile)$/.test(field);
+  const isNum = el.type === "number" || el.inputMode === "numeric" || el.inputMode === "decimal";
+  const ok = isPhone ? (t) => !!brain.parsePhone(t, { partial }).value
+    : field === "pincode" ? (t) => brain.phoneDigits(t).length >= 6
+      : isNum ? (t) => brain.numbersIn(t, "size").length > 0 : null;
+  if (!ok || ok(text)) return text;
+  return alts.find((a) => a.extra && ok(a.text))?.text || text;
 }
 
 /** What was said, understood for this kind of box: a name without "my name is", a mobile number from spoken digits,

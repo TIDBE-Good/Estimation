@@ -84,7 +84,10 @@ INTENTS = {
                     "தரணும்"],
              "ph": ["not paid", "yet to pay", "has to pay", "have to pay", "should pay", "who owes", "not yet paid",
                     "money to collect", "to collect", "கொடுக்க வேண்டும்", "தர வேண்டும்", "வர வேண்டும்",
-                    "வர வேண்டிய"]},
+                    "வர வேண்டிய",
+                    # "owes us money" as the speech engine writes it in an Indian accent
+                    "owns us money", "owns as money", "own us money", "owns me money", "owns money", "was as money",
+                    "was us money", "was just money", "who was money"]},
     "top_products": {"en": ["bestseller", "bestsellers"],
                      "ph": ["best selling", "best seller", "best sellers", "most sold", "fast moving", "top products",
                             "top items", "top product", "selling most", "sells most", "sold most", "what sells",

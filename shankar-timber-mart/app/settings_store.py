@@ -25,6 +25,7 @@ DEFAULTS = {
     "state": "Tamil Nadu",
     "state_code": "33",
     "phones": "98422 12578, 98422 12576",
+    "whatsapp_number": "",                     # the company WhatsApp that sends the automatic follow-ups
     "email": "info@shankartimbermart.com",
     "website": "www.shankartimbermart.com",
     "gstin": "",

@@ -115,9 +115,8 @@ def _issuer(conn, doc):
     return s
 
 
-@bp.get("/pdf/<kind>/<int:doc_id>")
-def pdf(kind, doc_id):
-    conn = get_db()
+def document_file(conn, kind, doc_id):
+    """The PDF of an estimate / invoice / receipt the signed-in user may see: (bytes, file name)."""
     if kind == "estimate":
         d = estimate_response(conn, load_estimate(conn, doc_id, include_deleted=True))
         data = document_pdf("estimate", d, _issuer(conn, d), d["tax_summary"])
@@ -132,6 +131,12 @@ def pdf(kind, doc_id):
         name = f"Receipt_{p['receipt_no'].replace('/', '-')}.pdf"
     else:
         raise ApiError("Unknown document", status=404)
+    return data, name
+
+
+@bp.get("/pdf/<kind>/<int:doc_id>")
+def pdf(kind, doc_id):
+    data, name = document_file(get_db(), kind, doc_id)
     disp = "attachment" if request.args.get("download") == "1" else "inline"
     return Response(data, mimetype="application/pdf",
                     headers={"Content-Disposition": f'{disp}; filename="{name}"', "Cache-Control": "no-store"})

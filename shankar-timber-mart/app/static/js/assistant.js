@@ -3,6 +3,7 @@
 import { api } from "./api.js";
 import { icon } from "./icons.js";
 import { busy, describeItem, errToast, esc, inr, isAdmin, modal, num, store, toast } from "./ui.js";
+import { bothLanguages, openMic, ownMic, releaseMic, watchLevel } from "./mic.js";
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const speechSupported = () => !!SR;
@@ -24,6 +25,38 @@ function joinFinals(list) {
   return acc;
 }
 
+/** The guesses of the finished parts: one part → its guesses (best first); several parts → the best of each, joined. */
+function guessesOf(finals, extra = {}) {
+  if (finals.length === 1) {
+    return Array.from(finals[0]).map((a) => ({ text: String(a.transcript || "").trim(), confidence: Number(a.confidence) || 0, ...extra })).filter((a) => a.text);
+  }
+  const text = joinFinals(finals.map((r) => String(r[0]?.transcript || "").trim()));
+  return text ? [{ text, confidence: Math.min(...finals.map((r) => Number(r[0]?.confidence) || 0)), ...extra }] : [];
+}
+
+/** Hears the same microphone in a second language (Tamil beside English, or English beside Tamil). finish(done) stops it
+ *  and hands over its guesses, marked { lang, extra: true }, waiting at most 1.2 s for the last words. */
+function hearAlso(lang, track) {
+  const r = new SR();
+  r.lang = lang; r.continuous = true; r.interimResults = false; r.maxAlternatives = 5;
+  let finals = [], waiting = null, over = false;
+  const collect = () => guessesOf(finals, { lang, extra: true });
+  const hand = () => { if (waiting) { const f = waiting; waiting = null; f(collect()); } };
+  r.onresult = (e) => { finals = Array.from(e.results).filter((x) => x.isFinal); };
+  r.onerror = () => {};
+  r.onend = () => { over = true; track.stop(); hand(); };
+  try { r.start(track); } catch { track.stop(); return null; }
+  return {
+    finish(done) {
+      if (over) { done(collect()); return; }
+      waiting = done;
+      try { r.stop(); } catch {}
+      setTimeout(() => { try { r.abort(); } catch {} hand(); }, 1200);
+    },
+    abort() { waiting = null; try { r.abort(); } catch {} },
+  };
+}
+
 /**
  * Listens once. onEnd(finalText, alternatives) — alternatives: up to 5 guesses [{ text, confidence }] for a one-part
  * answer (best first), so the caller can pick the guess that fits the question.
@@ -32,24 +65,46 @@ function joinFinals(list) {
  * doneWhen(text): stop as soon as the answer is complete (e.g. 10 digits of a mobile number heard).
  * keepAlive: some phones stop listening at the first short pause even when asked to keep listening; with keepAlive
  * (and silenceMs) listening starts again by itself and the parts are joined, until the pause is really over.
+ * In desktop Chrome it listens to the microphone picked in "Mic & voice" (mic.js), and:
+ * alsoLang: hears the other language at the same time; its guesses come after these, marked { lang, extra: true }
+ * (finalText is its best guess when nothing was heard in the chosen language).
+ * onLevel(0…1): the microphone's live level, for a meter. onHint(message): no sound is coming from the microphone.
  */
-export function startListening({ lang = "en-IN", continuous = true, onText, onEnd, onError, phrases = [], silenceMs = 0, doneWhen = null, keepAlive = false }) {
+export function startListening({ lang = "en-IN", continuous = true, onText, onEnd, onError, phrases = [], silenceMs = 0, doneWhen = null,
+  keepAlive = false, alsoLang = "", onLevel = null, onHint = null }) {
   if (!SR) { onError && onError("Voice input works in Google Chrome or Microsoft Edge. Please type or write instead."); return null; }
   let rec = null, finalText = "", parts = [], silence = null, stopped = false, ownStop = false, again = 0, sawError = false;
+  let mic = null, other = null, unwatch = null, ended = false, hinted = false, settle = null;
+  const oneAnswer = !continuous && !silenceMs;
   const bump = () => {
     if (!silenceMs) return;
     clearTimeout(silence);
     silence = setTimeout(() => { ownStop = true; try { rec.stop(); } catch {} }, silenceMs);
   };
+  /** The end: the other language's guesses join these (after them), the microphone is let go, onEnd once. */
+  function finish(text, alts) {
+    if (ended) return;
+    ended = true;
+    clearTimeout(silence); clearTimeout(noSpeech); clearTimeout(settle);
+    if (unwatch) { unwatch(); unwatch = null; onLevel && onLevel(0); }
+    const done = (extra = []) => {
+      if (mic) releaseMic(mic);
+      onEnd && onEnd(text || extra[0]?.text || "", [...alts, ...extra]);
+    };
+    if (other) other.finish(done); else done();
+  }
   function begin(usePhrases) {
     rec = new SR();
-    rec.lang = lang; rec.continuous = continuous || silenceMs > 0; rec.interimResults = true; rec.maxAlternatives = 5;
+    // our own microphone + one answer: listen on and stop after the first finished phrase (one-answer mode gives
+    // no confidence and fewer guesses with a microphone handed over)
+    rec.lang = lang; rec.continuous = continuous || silenceMs > 0 || !!mic; rec.interimResults = true; rec.maxAlternatives = 5;
     if (usePhrases && phrases.length && !phrasesOff && window.SpeechRecognitionPhrase && "phrases" in rec) {
       try { rec.phrases = [...new Set(phrases.filter(Boolean))].slice(0, 100).map((p) => new window.SpeechRecognitionPhrase(String(p), 3)); }
       catch { /* not supported here */ }
     }
     let retried = false;
     const earlier = { text: finalText, parts: parts.slice() }; // kept when listening restarts without the word list
+    const track = mic ? mic.getAudioTracks()[0]?.clone() : null; // each recognition gets its own copy of the microphone
     rec.onresult = (e) => {
       // rebuilt from every finished part each time, so a part the browser sends twice is not counted twice
       let interim = "";
@@ -59,6 +114,7 @@ export function startListening({ lang = "en-IN", continuous = true, onText, onEn
         if (r.isFinal) done.push(r);
         else if (i >= e.resultIndex) interim += r[0].transcript;
       }
+      clearTimeout(noSpeech);
       finalText = joinFinals([earlier.text, ...done.map((r) => String(r[0].transcript || "").trim())]);
       parts = [...earlier.parts, ...done.map((r) => Array.from(r).map((a) => ({ text: String(a.transcript || "").trim(), confidence: Number(a.confidence) || 0 })).filter((a) => a.text))];
       bump();
@@ -68,23 +124,31 @@ export function startListening({ lang = "en-IN", continuous = true, onText, onEn
         try { complete = doneWhen(finalText); } catch {}
         if (complete) { clearTimeout(silence); ownStop = true; try { rec.stop(); } catch {} }
       }
+      if (mic && oneAnswer) {
+        if (done.length && !interim.trim()) { ownStop = true; try { rec.stop(); } catch {} } // the one answer is in
+        // words, then quiet: end as the browser does when listening for one answer (a guess still open is finished)
+        clearTimeout(settle);
+        settle = setTimeout(() => { ownStop = true; try { rec.stop(); } catch {} }, 1600);
+      }
     };
     rec.onerror = (e) => {
       if (e.error === "phrases-not-supported" && !retried) { // listen again without the word list
         phrasesOff = true; retried = true;
         try { rec.onend = null; rec.abort(); } catch {}
+        track?.stop();
         begin(false);
         return;
       }
       sawError = true;
       const msg = { "not-allowed": "Microphone permission was denied. Allow the microphone in the browser settings.",
-        "no-speech": "Did not hear anything. Tap the mic and speak clearly.", "network": "Voice recognition needs internet in this browser.",
+        "no-speech": NO_SPEECH, "network": "Voice recognition needs internet in this browser.",
         "audio-capture": "No microphone found." }[e.error] || "Voice input stopped (" + e.error + ")";
       onError && onError(msg);
     };
     rec.onend = () => {
+      track?.stop();
       clearTimeout(silence);
-      if (stopped && !finalText) { onEnd && onEnd("", []); return; }
+      if (stopped && !finalText) { finish("", []); return; }
       // the phone ended by itself at a short pause: listen on and join the parts (the silence timer still ends it)
       let complete = false;
       if (doneWhen && finalText) { try { complete = doneWhen(finalText); } catch {} }
@@ -96,15 +160,46 @@ export function startListening({ lang = "en-IN", continuous = true, onText, onEn
       // one part: its guesses; several parts (a long answer): the best guess of each, joined
       const alts = parts.length === 1 ? parts[0]
         : parts.length ? [{ text: finalText, confidence: Math.min(...parts.map((p) => p[0]?.confidence || 0)) }] : [];
-      onEnd && onEnd(finalText, alts);
+      finish(finalText, alts);
     };
     // the silence timer starts only once the person has started speaking (bump() on each result)
-    try { rec.start(); } catch (e) { onError && onError(e.message); rec = null; }
+    try { if (track) rec.start(track); else rec.start(); } catch (e) { track?.stop(); onError && onError(e.message); rec = null; }
   }
-  begin(true);
-  if (!rec) return null;
-  return { stop: () => { stopped = true; clearTimeout(silence); try { rec.stop(); } catch {} } };
+  // one answer from our own microphone: nothing said in 8 seconds ends it, as the browser does by itself otherwise
+  let noSpeech = null;
+  const startOwn = () => {
+    if (!oneAnswer || !mic) return;
+    noSpeech = setTimeout(() => {
+      if (finalText || stopped) return;
+      sawError = true; ownStop = true;
+      onError && onError(NO_SPEECH);
+      try { rec?.stop(); } catch {}
+    }, 8000);
+  };
+  const handle = { stop: () => { stopped = true; clearTimeout(silence); clearTimeout(noSpeech); clearTimeout(settle); try { rec?.stop(); } catch {} } };
+  if (!ownMic()) {
+    begin(true);
+    return rec ? handle : null;
+  }
+  openMic().then((s) => {
+    mic = s;
+    if (stopped) { finish("", []); return; }
+    unwatch = watchLevel(s, (level, silent) => {
+      onLevel && onLevel(level);
+      if (silent && !hinted) { hinted = true; onHint && onHint(NO_SOUND); }
+    });
+    if (alsoLang && alsoLang !== lang) { const t = s.getAudioTracks()[0]?.clone(); if (t) other = hearAlso(alsoLang, t); }
+    begin(true);
+    if (rec) startOwn(); else finish("", []);
+  }, () => { // the microphone could not be opened here: listen the browser's own way (it explains any problem)
+    if (stopped) { finish("", []); return; }
+    begin(true);
+    if (!rec) finish("", []);
+  });
+  return handle;
 }
+const NO_SPEECH = "Did not hear anything. Tap the mic and speak clearly.";
+const NO_SOUND = "No sound is coming from the microphone. Check that it is not muted, or pick another one in Mic & voice.";
 
 // ---------------------------------------------------------------- editor bridge
 let editorHandler = null;
@@ -119,6 +214,10 @@ export function initAssistant() {
   document.querySelector(".fab")?.remove();
 }
 
+// how much of a spoken order a parse explains: products found, less what had to be assumed and words not understood
+const understood = (r) => (r.items || []).reduce((n, it) => n + 4 - (it.assumed || []).length, 0)
+  + Object.keys(r.customer || {}).length + (r.customer_match ? 2 : 0) - 2 * (r.unmatched || []).length;
+
 export function openAssistant(prefill = "") {
   const lang = localStorage.getItem("stm_voice_lang") || "en-IN";
   const m = modal({
@@ -130,6 +229,7 @@ export function openAssistant(prefill = "") {
           <div class="chips" role="group" aria-label="Voice language">
             <button class="chip sm ${lang === "en-IN" ? "on" : ""}" data-lang="en-IN">English (India)</button>
             <button class="chip sm ${lang === "ta-IN" ? "on" : ""}" data-lang="ta-IN">தமிழ்</button>
+            <button class="chip sm" data-setup title="Microphone and voice">${icon("settings")} Mic &amp; voice</button>
           </div>
           <button class="mic-big" data-mic aria-label="Start speaking">${icon("mic")}</button>
           <div class="center small muted" data-mic-status>${speechSupported() ? "Tap the mic and speak your order" : "Voice is not supported in this browser — type or use the pen."}</div>
@@ -159,6 +259,11 @@ export function openAssistant(prefill = "") {
     localStorage.setItem("stm_voice_lang", b.dataset.lang);
     el.querySelectorAll("[data-lang]").forEach((x) => x.classList.toggle("on", x === b));
   }));
+  el.querySelector("[data-setup]").addEventListener("click", async () => {
+    if (rec) rec.stop();
+    const { openVoiceSetup } = await import("./voicesetup.js");
+    openVoiceSetup();
+  });
   micBtn.addEventListener("click", () => {
     if (rec) { rec.stop(); return; }
     baseText = ta.value.trim();
@@ -167,8 +272,18 @@ export function openAssistant(prefill = "") {
       lang: l,
       // product names and model numbers help the engine hear the shop's own words
       phrases: (store.catalog?.products || []).flatMap((p) => [p.name, p.model_no]),
+      // the other language at the same time: used when it explains the order better (or nothing is heard in the chosen one)
+      alsoLang: bothLanguages() ? (l === "ta-IN" ? "en-IN" : "ta-IN") : "",
+      onLevel: (v) => { if (rec) { micBtn.classList.add("metered"); micBtn.style.setProperty("--lvl", v.toFixed(3)); } },
+      onHint: (msg) => { status.textContent = msg; },
       onText: (fin, interim) => { ta.value = [baseText, fin, interim].filter(Boolean).join(" "); },
-      onEnd: () => { rec = null; micBtn.classList.remove("live"); micBtn.innerHTML = icon("mic"); status.textContent = "Stopped. Check the text, then tap Understand."; if (ta.value.trim()) parse(); },
+      onEnd: (fin, alts = []) => {
+        rec = null; micBtn.classList.remove("live", "metered"); micBtn.innerHTML = icon("mic");
+        if (fin && !ta.value.includes(fin)) ta.value = [baseText, fin].filter(Boolean).join(" "); // heard only in the other language
+        status.textContent = "Stopped. Check the text, then tap Understand.";
+        const other = alts.find((a) => a.extra && a.text.trim() && !ta.value.includes(a.text)); // heard in the other language too
+        if (ta.value.trim()) parse(other ? [baseText, other.text].filter(Boolean).join(" ") : "");
+      },
       onError: (msg) => { status.textContent = msg; toast(msg, "err"); },
     });
     if (rec) { micBtn.classList.add("live"); micBtn.innerHTML = icon("micOff"); status.textContent = "Listening… tap again to stop"; }
@@ -177,13 +292,18 @@ export function openAssistant(prefill = "") {
   const parseBtn = el.querySelector("[data-parse]");
   parseBtn.addEventListener("click", () => parse());
 
-  async function parse() {
+  // otherText: the same words as heard in the other language; whichever explains more of the order is kept
+  async function parse(otherText = "") {
     const text = ta.value.trim();
     if (!text) { toast("Speak, write or type something first", "err"); return; }
     await busy(parseBtn, async () => {
       try {
         if (!store.catalog) store.catalog = await api.get("/api/catalog");
         result = await api.post("/api/assistant/parse", { text });
+        if (otherText) {
+          const alt = await api.post("/api/assistant/parse", { text: otherText }).catch(() => null);
+          if (alt && understood(alt) > understood(result)) { result = alt; ta.value = otherText; }
+        }
         renderResult();
       } catch (e) { errToast(e); }
     });

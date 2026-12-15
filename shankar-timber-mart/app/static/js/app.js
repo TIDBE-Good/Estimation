@@ -62,9 +62,12 @@ const ROUTES = [
   ["/invoices/:id", "invoices", () => import("./pages/invoices.js"), "view"],
   ["/payments", "payments", () => import("./pages/payments.js")],
   ["/reports", "reports", () => import("./pages/reports.js")], // staff see their own figures unless allowed all
+  ["/followups", "followups", () => import("./pages/followups.js")], // staff see their own estimates unless allowed all
   ["/profile", "profile", () => import("./pages/profile.js")],
+  ["/settings", "mySettings", () => import("./pages/my_settings.js")], // staff: own details and WhatsApp
   ["/admin/products", "products", () => import("./pages/admin_products.js"), null, "admin"],
   ["/admin/products/:id", "products", () => import("./pages/admin_products.js"), "form", "admin"],
+  ["/admin/designs", "productDesigns", () => import("./pages/product_designs.js"), null, "admin"],
   ["/admin/prices", "priceList", () => import("./pages/admin_prices.js"), null, "admin"],
   ["/admin/categories", "categories", () => import("./pages/admin_products.js"), "categories", "admin"],
   ["/admin/users", "users", () => import("./pages/admin_users.js"), null, "admin"],
@@ -186,10 +189,13 @@ function shell() {
         ${navLink("/invoices", "invoices", "receipt", "invoices")}
         ${navLink("/payments", "payments", "wallet", "payments")}
         ${navLink("/reports", "reports", "chart", "reports")}
+        <a href="#/followups" data-nav="followups">${icon("chat")}${L("followups")}</a>
+        ${admin ? "" : navLink("/settings", "mySettings", "settings", "mySettings")}
         ${admin ? `<div class="nav-group">${t("admin")}</div>
         ${navLink("/customers", "customers", "users", "customers")}
         ${navLink("/admin/prices", "priceList", "rupee", "priceList")}
         ${navLink("/admin/products", "products", "package", "products")}
+        ${navLink("/admin/designs", "productDesigns", "palette", "productDesigns")}
         ${navLink("/admin/categories", "categories", "grid", "categories")}
         ${navLink("/admin/users", "users", "shield", "users")}
         ${navLink("/admin/settings", "settings", "settings", "settings")}
@@ -197,7 +203,7 @@ function shell() {
         ${navLink("/admin/trash", "trash", "trash", "trash")}
         ${navLink("/admin/backup", "backup", "database", "backup")}` : ""}
         <div class="nav-group">${esc(u.full_name)}</div>
-        ${navLink("/profile", "profile", "user", "profile")}
+        ${admin ? navLink("/profile", "profile", "user", "profile") : ""}
         <a href="#" data-logout>${icon("logout")}${L("logout")}</a>
         <div class="nav-quick"><button type="button" class="btn btn-ghost" data-lang-toggle aria-label="Toggle Tamil labels">${icon("languages")}<span>English / தமிழ்</span></button>
           <button type="button" class="btn btn-ghost btn-icon" data-theme-toggle></button></div>
@@ -215,7 +221,7 @@ function shell() {
         <button class="btn btn-ghost btn-icon" data-lang-toggle title="English / தமிழ் labels" aria-label="Toggle Tamil labels">${icon("languages")}</button>
         <button class="btn btn-ghost btn-icon" data-theme-toggle></button>
       </header>
-      ${store.weakPassword ? `<div class="content" style="padding-bottom:0"><div class="banner warn">${icon("alert")}<span>You are using a default password. <a href="#/profile">Change it now</a> to keep the shop data safe.</span></div></div>` : ""}
+      ${store.weakPassword ? `<div class="content" style="padding-bottom:0"><div class="banner warn">${icon("alert")}<span>You are using a default password. <a href="#${admin ? "/profile" : "/settings"}">Change it now</a> to keep the shop data safe.</span></div></div>` : ""}
       <main class="content" id="page" tabindex="-1"></main>
     </div>
     <nav class="bottomnav" aria-label="Quick menu">

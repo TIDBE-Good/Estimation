@@ -1,4 +1,5 @@
 // Shared UI helpers: escaping, formatting, toasts, modals, form fields, states.
+import { api } from "./api.js";
 import { icon } from "./icons.js";
 
 export const store = { user: null, meta: null, catalog: null, weakPassword: false };
@@ -234,11 +235,22 @@ export function whatsappLink(phone, text) {
   return `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
 }
 
+// WhatsApp's ticks: ✓ sent (WhatsApp has it), ✓✓ delivered to the customer's phone, blue ✓✓ read by the customer
+export const TICK1 = `<svg viewBox="0 0 16 11" aria-hidden="true"><path d="M1.2 6.1l3.3 3.3L11 2.3"/></svg>`;
+export const TICK2 = `<svg viewBox="0 0 16 11" aria-hidden="true"><path d="M1.2 6.1l3.3 3.3L11 2.3"/><path d="M7.6 8.6l.8.8L14.9 2.3"/></svg>`;
+
 // Send an estimate / invoice PDF to the customer on WhatsApp.
-// A wa.me link can only carry text, so the PDF file itself goes through the device share sheet
-// (phone: Share → WhatsApp → customer; Windows: Share → WhatsApp app). Where that is not possible the PDF is
-// downloaded and the customer's own chat is opened with the message ready, to attach the file with 📎.
-export function whatsappPdf({ url, filename, phone, name, text, what = "PDF" }) {
+// Company WhatsApp connected (Settings → WhatsApp): "Send on WhatsApp" sends the PDF itself, with the message as its
+// caption, straight from the company number — nothing to download or attach — and its ticks show here.
+// Not connected: a wa.me link can only carry text, so the PDF goes through the device share sheet
+// (phone: Share → WhatsApp → customer; Windows: Share → WhatsApp app), or it is downloaded and the customer's own
+// chat is opened with the message ready, to attach the file with 📎.
+export function whatsappPdf({ url, filename, phone, name, text, what = "PDF", kind, id }) {
+  const doc = String(url || "").match(/\/api\/pdf\/(estimate|invoice)\/(\d+)/);
+  kind = kind || doc?.[1];
+  id = id || (doc ? Number(doc[2]) : 0);
+  const Kind = what.charAt(0).toUpperCase() + what.slice(1);
+  const who = name || "the customer";
   const coarse = window.matchMedia?.("(pointer: coarse)").matches;
   const digits = String(phone || "").replace(/\D/g, "").replace(/^0+/, "");
   const m = modal({
@@ -248,7 +260,12 @@ export function whatsappPdf({ url, filename, phone, name, text, what = "PDF" }) 
         <button class="btn btn-sm" type="button" data-wa-retry hidden>${icon("refresh")} Try again</button></div>
       ${field({ name: "wa_phone", label: `${esc(name || "Customer")}'s WhatsApp number`, type: "tel", value: digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits, attrs: digitAttrs("phone") + ' maxlength="13"', placeholder: "10-digit mobile number" })}
       ${field({ name: "wa_text", label: "Message (sent with the PDF)", type: "textarea", value: text, attrs: 'rows="4"' })}
-      <div class="wa-ways">
+      <div class="wa-direct" data-direct hidden>
+        <button class="btn btn-wa wa-way" type="button" data-way="direct">${icon("send")}<span><b>Send on WhatsApp</b><small data-direct-from>From the company WhatsApp, straight to ${esc(who)}</small></span></button>
+        <div class="wa-sent" data-sent hidden role="status" aria-live="polite"></div>
+        <button class="btn btn-ghost btn-sm wa-other" type="button" data-other aria-expanded="false">Other ways to send ${icon("right", "wa-chev")}</button>
+      </div>
+      <div class="wa-ways" data-ways>
         <button class="btn btn-wa wa-way" type="button" data-way="share" hidden disabled>${icon("share")}<span><b>Send PDF on WhatsApp</b><small>Choose WhatsApp, then ${esc(name || "the customer")}</small></span></button>
         <button class="btn wa-way" type="button" data-way="chat" disabled>${icon("chat")}<span><b>Open ${esc(name || "customer")}'s chat + download PDF</b><small>Then attach it with 📎 → Document</small></span></button>
       </div>
@@ -258,7 +275,15 @@ export function whatsappPdf({ url, filename, phone, name, text, what = "PDF" }) 
   const el = m.el;
   const $ = (s) => el.querySelector(s);
   const state = $("[data-wa-state]"), shareBtn = $('[data-way="share"]'), chatBtn = $('[data-way="chat"]'), help = $("[data-wa-help]");
+  const direct = $("[data-direct]"), directBtn = $('[data-way="direct"]'), sentBox = $("[data-sent]"), ways = $("[data-ways]"),
+    otherBtn = $("[data-other]");
   let file = null;
+  let sentId = 0;
+  let pollTimer = null;
+  const showWays = (on) => {
+    ways.hidden = !on;
+    otherBtn.setAttribute("aria-expanded", String(on));
+  };
 
   const number = () => {
     const d = $("[name=wa_phone]").value.replace(/\D/g, "").replace(/^0+/, "");
@@ -331,7 +356,87 @@ export function whatsappPdf({ url, filename, phone, name, text, what = "PDF" }) 
     toast("PDF downloaded — attach it in the WhatsApp chat", "ok");
   });
   $("[data-wa-retry]").addEventListener("click", prepare);
+
+  // ---- straight from the company WhatsApp
+  async function checkDirect() {
+    if (!kind || !id) return;
+    try {
+      const st = await api.get("/api/followups/wa-status");
+      if (!el.isConnected || !st.ready || sentId) return;
+      direct.hidden = false;
+      if (st.me) $("[data-direct-from]").textContent = `From the company WhatsApp (+${st.me}), straight to ${who}`;
+      showWays(false);
+    } catch { /* no WhatsApp from the app: the other ways stay */ }
+  }
+  otherBtn.addEventListener("click", () => showWays(ways.hidden));
+
+  function drawSent(m) {
+    const to = esc(phoneShown());
+    let html;
+    if (m.status === "failed") {
+      html = `<span class="wa-sent-st bad">${icon("alert")} <b>Not sent:</b> ${esc(m.error || "WhatsApp could not send it")}</span>`;
+    } else if (m.ack >= 3) {
+      html = `<span class="fu-tick wa read" aria-hidden="true">${TICK2}</span> <b>Read</b> by ${esc(who)}`;
+    } else if (m.ack === 2) {
+      html = `<span class="fu-tick wa" aria-hidden="true">${TICK2}</span> <b>Delivered</b> to ${esc(who)}'s phone`;
+    } else if (m.ack === 1) {
+      html = `<span class="fu-tick wa" aria-hidden="true">${TICK1}</span> <b>Sent</b> to ${to}`;
+    } else {
+      html = `${icon("clock")} ${m.ready === false ? "Waiting for WhatsApp to connect — it goes as soon as it is" : `Sending to ${to}…`}`;
+    }
+    sentBox.innerHTML = `<div class="wa-sent-file">${icon("file")} <b>${esc(filename)}</b></div><div>${html}</div>`;
+    sentBox.classList.toggle("bad", m.status === "failed");
+    sentBox.hidden = false;
+  }
+  let shownPhone = "";
+  const phoneShown = () => (shownPhone ? `+91 ${shownPhone.slice(2, 7)} ${shownPhone.slice(7)}` : "the customer");
+
+  async function follow() {
+    clearTimeout(pollTimer);
+    if (!el.isConnected || !sentId) return;
+    let m = null;
+    try { m = await api.get(`/api/followups/messages/${sentId}`); } catch { /* try again shortly */ }
+    if (!el.isConnected) return;
+    if (m) {
+      drawSent(m);
+      if (m.status === "failed") {         // let them try again, or another way
+        directBtn.hidden = false; directBtn.disabled = false;
+        directBtn.querySelector("b").textContent = "Try again";
+        showWays(true);
+        return;
+      }
+      if (m.ack >= 3) return;              // read: nothing more will change
+    }
+    pollTimer = setTimeout(follow, document.hidden ? 10000 : m && m.ack >= 1 ? 4000 : 1500);
+  }
+
+  directBtn.addEventListener("click", async () => {
+    const to = number();
+    const input = $("[name=wa_phone]");
+    if (!to || !to.startsWith("91") || to.length !== 12) {
+      setFieldError(el, "wa_phone", "Enter the customer's 10-digit WhatsApp number"); input.focus(); return;
+    }
+    clearErrors(el);
+    directBtn.disabled = true;
+    try {
+      const r = await api.post("/api/followups/send-doc", { kind, id, phone: to, body: $("[name=wa_text]").value.trim() });
+      sentId = r.id; shownPhone = r.phone;
+      directBtn.hidden = true;
+      drawSent({ status: "queued", ack: 0 });
+      toast(`${Kind} is going to ${who} on WhatsApp`, "ok");
+      follow();
+    } catch (err) {
+      directBtn.disabled = false;
+      if (err.field) setFieldError(el, err.field, err.message);
+      else {
+        errToast(err);
+        if (err.status === 409) { direct.hidden = true; showWays(true); }   // WhatsApp dropped: the other ways
+      }
+    }
+  });
+
   prepare();
+  checkDirect();
   return m;
 }
 

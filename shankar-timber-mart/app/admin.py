@@ -545,27 +545,111 @@ def companies_activate(cid):
                                                                         "logo_url": s["logo_url"]})
 
 
-@bp.delete("/companies/<int:cid>")
-def companies_delete(cid):
+def _company_usage(conn, cid):
+    """What deleting a company takes away with it: the estimates, bills and receipts it issued."""
+    n = lambda sql: scalar(conn, sql, (cid,)) or 0  # noqa: E731
+    return {"estimates": n("SELECT COUNT(*) FROM estimates WHERE company_id = ?"),
+            "invoices": n("SELECT COUNT(*) FROM invoices WHERE company_id = ?"),
+            "receipts": n("SELECT COUNT(*) FROM payments WHERE company_id = ?")}
+
+
+def _delete_block(conn, cid):
+    """Why this company cannot be deleted (None: it can)."""
+    if scalar(conn, "SELECT COUNT(*) FROM companies") <= 1:
+        return "This is the only company; add another company before deleting it"
+    if is_pinned(conn) and cid == active_company_id(conn):
+        return ("This installation is locked to this company (ACTIVE_COMPANY setting on the server); "
+                "it cannot be deleted here")
+    return None
+
+
+@bp.get("/companies/<int:cid>/usage")
+def companies_usage(cid):
     conn = get_db()
     if not company_exists(conn, cid):
         raise ApiError("Company not found", status=404)
-    if scalar(conn, "SELECT COUNT(*) FROM companies") <= 1:
-        raise ApiError("This is the only company; it cannot be deleted")
-    if cid == active_company_id(conn):
-        raise ApiError("Switch to another company first; the active company cannot be deleted")
-    used = sum(scalar(conn, f"SELECT COUNT(*) FROM {t} WHERE company_id = ?", (cid,)) or 0
-               for t in ("estimates", "invoices", "payments"))
-    if used:
-        raise ApiError(f"This company has {used} estimate(s), bill(s) or receipt(s); it is kept so they can still "
-                       "be printed with its details")
+    return jsonify(name=get_settings(conn, cid)["company_name"], is_active=cid == active_company_id(conn),
+                   blocked=_delete_block(conn, cid), backup=not is_pg(conn), **_company_usage(conn, cid))
+
+
+def _backup_before_delete(conn, cid):
+    """A copy of the whole database just before a company is deleted (SQLite; Neon keeps its own backups)."""
+    if is_pg(conn):
+        return None
+    from flask import current_app
+    from .util import now
+    folder = current_app.config.get("BACKUP_DIR")
+    if not folder:
+        return None
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"before_delete_company{cid}_{now().strftime('%Y%m%d_%H%M%S')}.db")
+    dst = sqlite3.connect(path)
+    try:
+        with dst:
+            conn.backup(dst)
+    finally:
+        dst.close()
+    return os.path.basename(path)
+
+
+def _delete_company_records(conn, cid):
+    """Removes every estimate, bill and receipt the company issued, with their lines, follow-ups and queued WhatsApp
+    messages. Customers, products and prices are shared by all companies and stay. Links from another company's
+    documents to these (an estimate billed under the other company) are cleared, not deleted."""
+    est = "SELECT id FROM estimates WHERE company_id = ?"
+    inv = "SELECT id FROM invoices WHERE company_id = ?"
+    conn.execute(f"UPDATE estimates SET invoice_id = NULL WHERE invoice_id IN ({inv})", (cid,))
+    conn.execute(f"UPDATE invoices SET estimate_id = NULL WHERE estimate_id IN ({est})", (cid,))
+    conn.execute(f"DELETE FROM payments WHERE company_id = ? OR invoice_id IN ({inv}) OR estimate_id IN ({est})",
+                 (cid, cid, cid))
+    conn.execute(f"DELETE FROM estimate_followups WHERE estimate_id IN ({est})", (cid,))
+    conn.execute(f"DELETE FROM whatsapp_outbox WHERE estimate_id IN ({est})", (cid,))
+    # the chat with the customer stays (it is theirs, not the company's); a PDF of these not yet sent does not go
+    refs = [f"estimate:{r['id']}" for r in rows(conn, est, (cid,))] + \
+           [f"invoice:{r['id']}" for r in rows(conn, inv, (cid,))]
+    for i in range(0, len(refs), 400):
+        part = refs[i:i + 400]
+        conn.execute(f"UPDATE whatsapp_chat SET status = 'cancelled', error = 'Company deleted' WHERE status IN "
+                     f"('queued','sending') AND file_ref IN ({','.join('?' * len(part))})", part)
+    conn.execute(f"UPDATE whatsapp_chat SET estimate_id = NULL WHERE estimate_id IN ({est})", (cid,))
+    conn.execute(f"DELETE FROM doc_items WHERE doc_type = 'estimate' AND doc_id IN ({est})", (cid,))
+    conn.execute(f"DELETE FROM doc_items WHERE doc_type = 'invoice' AND doc_id IN ({inv})", (cid,))
+    conn.execute("DELETE FROM invoices WHERE company_id = ?", (cid,))
+    conn.execute("DELETE FROM estimates WHERE company_id = ?", (cid,))
+
+
+@bp.delete("/companies/<int:cid>")
+def companies_delete(cid):
+    """Deletes a company profile and everything it issued. When it has estimates, bills or receipts the admin must
+    type its name to confirm, and a backup of the database is made first. The active company can be deleted too:
+    the next one becomes active."""
+    conn = get_db()
+    if not company_exists(conn, cid):
+        raise ApiError("Company not found", status=404)
+    blocked = _delete_block(conn, cid)
+    if blocked:
+        raise ApiError(blocked, status=409)
     name = get_settings(conn, cid)["company_name"]
+    used = _company_usage(conn, cid)
+    if sum(used.values()):
+        typed = str((request.get_json(silent=True) or {}).get("confirm_name") or "").strip()
+        if typed.casefold() != name.strip().casefold():
+            raise ApiError(f"Type the company name “{name}” to confirm", field="confirm_name")
+    backup_file = _backup_before_delete(conn, cid) if sum(used.values()) else None
+    was_active = cid == active_company_id(conn)
     with tx(conn):
+        _delete_company_records(conn, cid)
         conn.execute("DELETE FROM companies WHERE id = ?", (cid,))
         conn.execute("DELETE FROM counters WHERE name LIKE ?", (f"%#{cid}",))
+        if was_active:
+            nxt = scalar(conn, "SELECT id FROM companies ORDER BY sort_order, id LIMIT 1")
+            set_active_company(conn, nxt)
         clear_cache()
-        audit("company_delete", "company", cid, f"Deleted company {name}", conn=conn)
-    return jsonify(ok=True, companies=list_companies(conn), active_id=active_company_id(conn))
+        what = ", ".join(f"{v} {k}" for k, v in used.items() if v) or "no documents"
+        audit("company_delete", "company", cid, f"Deleted company {name} with {what}"
+              + (f" (backup {backup_file})" if backup_file else ""), conn=conn)
+    return jsonify(ok=True, deleted=used, backup=backup_file, was_active=was_active,
+                   companies=list_companies(conn), active_id=active_company_id(conn))
 
 
 @bp.get("/settings")
@@ -594,6 +678,12 @@ def put_settings():
     new["phones"] = re.sub(r"\s*,\s*", ", ", new["phones"].strip().strip(","))
     if not re.fullmatch(r"[\d ,+\-]*", new["phones"]):
         raise ApiError("Phone numbers can contain only numbers (separate two numbers with a comma)", field="phones")
+    wa = re.sub(r"\D", "", new.get("whatsapp_number") or "")
+    if len(wa) == 12 and wa.startswith("91"):
+        wa = wa[2:]
+    if wa and not re.fullmatch(r"[6-9]\d{9}", wa):
+        raise ApiError("Enter the 10-digit WhatsApp mobile number", field="whatsapp_number")
+    new["whatsapp_number"] = wa
     new["gstin"] = normalize_gstin(new["gstin"])
     new["state"], new["state_code"] = resolve_state(new.get("state"), new.get("state_code") if not data.get("state")
                                                     else None)

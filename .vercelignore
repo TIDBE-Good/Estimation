@@ -6,3 +6,4 @@
 **/.pytest_cache
 **/.env
 shankar-timber-mart/tests
+**/whatsapp-sender

@@ -27,7 +27,61 @@ from app.db import connect  # noqa: E402
 from app.util import ApiError, now, now_str  # noqa: E402
 
 
+def _code_stamp():
+    """Newest change time of the app's own code (Python files and the database layout)."""
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app")
+    stamp = 0.0
+    for folder, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if d not in ("static", "__pycache__")]
+        for f in files:
+            if f.endswith((".py", ".sql")):
+                try:
+                    stamp = max(stamp, os.path.getmtime(os.path.join(folder, f)))
+                except OSError:
+                    pass
+    return stamp
+
+
+def _run_watched(args):
+    """Run the server in a child process and restart it whenever the app's code changes, so an update of the
+    software is always in use (an old server must never keep answering with old code)."""
+    import subprocess
+    import time
+    cmd = [sys.executable, os.path.abspath(__file__), "run", "--serve"]
+    if args.host:
+        cmd += ["--host", args.host]
+    if args.port:
+        cmd += ["--port", str(args.port)]
+    child = subprocess.Popen(cmd)
+    stamp = _code_stamp()
+    try:
+        while True:
+            time.sleep(2)
+            if child.poll() is not None:          # the server stopped by itself (port in use, error ...)
+                sys.exit(child.returncode)
+            now_stamp = _code_stamp()
+            if now_stamp != stamp:
+                time.sleep(1.5)                   # let a multi-file update finish
+                stamp = _code_stamp()
+                print("\n  The software was updated - restarting the app with the new version ...\n", flush=True)
+                child.terminate()
+                child.wait(15)
+                for _ in range(10):               # the port is free a moment after the old server stops
+                    child = subprocess.Popen(cmd + ["--restart"])
+                    time.sleep(3)
+                    if child.poll() is None:
+                        break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait(15)
+
+
 def cmd_run(args):
+    if not args.serve and not args.dev and not os.environ.get("NO_AUTO_RESTART"):
+        return _run_watched(args)
     app = create_app()
     host = args.host or os.environ.get("HOST", "0.0.0.0")
     port = int(args.port or os.environ.get("PORT", "8000"))
@@ -37,6 +91,8 @@ def cmd_run(args):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(1)
         if probe.connect_ex(("127.0.0.1", port)) == 0:
+            if args.restart:
+                sys.exit(1)                       # the old copy is still stopping: the watcher tries again
             print(f"\n  Port {port} is already in use - Shankar Timber Mart (or another program) is already running.")
             print(f"  Open http://localhost:{port}, or close the other window first, then start again.\n")
             sys.exit(1)
@@ -45,7 +101,11 @@ def cmd_run(args):
     except ImportError:
         serve = None
     print(f"\n  Shankar Timber Mart is running →  http://localhost:{port}")
-    print("  (other computers/phones on the same Wi-Fi: http://<this-computer-IP>:%d)\n" % port)
+    print("  (other computers/phones on the same Wi-Fi: http://<this-computer-IP>:%d)" % port)
+    print("  It restarts by itself when the software is updated.\n", flush=True)
+    # the WhatsApp sender (follow-up messages) runs next to the app: a phone linked before connects again now
+    from app import wa_service
+    wa_service.autostart(app, port)
     if serve and not args.dev:
         serve(app, host=host, port=port, threads=8)
     else:
@@ -134,6 +194,8 @@ def main():
     r.add_argument("--host")
     r.add_argument("--port")
     r.add_argument("--dev", action="store_true", help="Flask debug server with auto-reload")
+    r.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)    # the server itself (under the watcher)
+    r.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     r.set_defaults(fn=cmd_run)
     sub.add_parser("init").set_defaults(fn=cmd_init)
     sub.add_parser("demo").set_defaults(fn=cmd_demo)

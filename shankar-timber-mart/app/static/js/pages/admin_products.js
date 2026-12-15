@@ -49,7 +49,9 @@ async function renderForm(ctx) {
   const { root, params } = ctx;
   const [cat, meta] = await Promise.all([api.get("/api/catalog?all=1"), api.get("/api/admin/meta")]);
   const isNew = !params.id;
-  const p = isNew ? { category_id: cat.categories[0]?.id, unit: "nos", pricing_basis: "unit", price_mode: "fixed", gst_rate: 18, is_active: 1, options: {}, variants: [] }
+  // ?cat=<id> (e.g. from Product Designs → "Create new product") starts the new product in that category
+  const startCat = cat.categories.find((c) => c.id === Number(ctx.query?.cat))?.id ?? cat.categories[0]?.id;
+  const p = isNew ? { category_id: startCat, unit: "nos", pricing_basis: "unit", price_mode: "fixed", gst_rate: 18, is_active: 1, options: {}, variants: [] }
     : (await api.get(`/api/admin/products/${params.id}`)).product;
   ctx.setTitle(isNew ? "Add product" : `Edit: ${p.name}`);
   const sizes = (p.options.sizes || []).map(([a, b]) => `${a}x${b}`).join(", ");
@@ -123,7 +125,7 @@ async function renderForm(ctx) {
         const r = isNew ? await api.post("/api/admin/products", body) : await api.put(`/api/admin/products/${params.id}`, body);
         toast("Product saved", "ok");
         await loadCatalog(true);
-        location.hash = isNew ? `#/admin/products/${r.product.id}` : "#/admin/products";
+        location.hash = isNew && ctx.query?.from === "designs" ? "#/admin/designs" : isNew ? `#/admin/products/${r.product.id}` : "#/admin/products";
         if (!isNew) return;
       } catch (err) { showError(form, err); }
     });

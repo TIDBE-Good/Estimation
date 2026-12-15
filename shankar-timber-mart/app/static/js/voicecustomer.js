@@ -13,6 +13,8 @@ import { bindCustomSizeEnter, catalog, categoryChoices, categoryOf, colourChoice
 import { hasTamil, soundsAlike, toLatin } from "./tamil.js";
 import * as brain from "./voicebrain.js";
 import { learn, loadMemory, recall, vocabulary } from "./voicelearn.js";
+import { bothLanguages } from "./mic.js";
+import { pickVoice, utterance } from "./voiceout.js";
 
 // ---------------------------------------------------------------- spoken-text helpers (exported for reuse/tests)
 const DIGIT_WORDS = { zero: 0, oh: 0, o: 0, one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, tree: 3, four: 4, for: 4, five: 5,
@@ -179,23 +181,7 @@ const HELP = "You can answer, or say: go back, repeat, change the mobile number,
 const HELP_TA = "பதில் சொல்லுங்கள். அல்லது: பின்னால், மறுபடியும், நம்பர் மாத்து, நிறுத்து.";
 
 // ---------------------------------------------------------------- speech output
-let voices = [];
-const loadVoices = () => { try { voices = window.speechSynthesis?.getVoices() || []; } catch { voices = []; } };
-if (window.speechSynthesis) { loadVoices(); window.speechSynthesis.addEventListener?.("voiceschanged", loadVoices); }
-/** The clearest installed voice for a language: exact language first, natural / online (neural) voices preferred. */
-const pickVoice = (lang) => {
-  const want = lang.toLowerCase();
-  const score = (v) => {
-    const l = String(v.lang || "").replace("_", "-").toLowerCase();
-    let sc = l === want ? 100 : l.startsWith(want.slice(0, 2)) ? 40 : -1;
-    if (sc < 0) return sc;
-    if (/natural|neural|online/i.test(v.name)) sc += 30;
-    if (/google/i.test(v.name)) sc += 20;
-    if (!v.localService) sc += 5;
-    return sc;
-  };
-  return voices.map((v) => [score(v), v]).filter(([sc]) => sc >= 0).sort((a, b) => b[0] - a[0])[0]?.[1];
-};
+// (the voice — Indian English / Tamil first — and how numbers are read: voiceout.js)
 /** "9876543210" read as "9 8 7 6 5, 4 3 2 1 0" so every digit is clear. */
 const sayDigits = (d) => String(d).replace(/\D/g, "").replace(/(\d{5})(?=\d)/g, "$1,").split("").map((c) => (c === "," ? "," : c)).join(" ").replace(/ ,/g, ",");
 
@@ -300,11 +286,10 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     if (!talk || !window.speechSynthesis || typeof SpeechSynthesisUtterance === "undefined") { setTimeout(done, 50); return; }
     try {
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = lang; const v = pickVoice(lang); if (v) u.voice = v;
-      u.rate = 0.92; u.pitch = 1; u.onend = done; u.onerror = done; // a little slower: clearer for everyone
+      const u = utterance(text, lang, { rate: 0.92 }); // a little slower: clearer for everyone
+      u.onend = done; u.onerror = done;
       window.speechSynthesis.speak(u);
-      timer = setTimeout(done, 2500 + text.length * 90); // some browsers never fire onend
+      timer = setTimeout(done, 2500 + u.text.length * 90); // some browsers never fire onend
     } catch { setTimeout(done, 50); }
   }
   // the Tamil question is spoken only if the device has a Tamil voice
@@ -331,6 +316,7 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
           <button class="chip sm ${lang === "en-IN" ? "on" : ""}" data-lang="en-IN">English</button>
           <button class="chip sm ${lang === "ta-IN" ? "on" : ""}" data-lang="ta-IN">தமிழ்</button>
           <button class="chip sm ${talk ? "on" : ""}" data-talk title="Read the questions aloud">${icon("chat")} Speak</button>
+          <button class="chip sm" data-setup title="Microphone and voice">${icon("settings")} Mic &amp; voice</button>
         </span></div>
       <div style="height:6px;border-radius:6px;background:var(--surface-3);margin:8px 0 16px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--primary)"></div></div>
       <h2 style="margin:0 0 4px">${esc(qOf(s))}</h2>
@@ -340,7 +326,8 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
       <div class="center small muted vw-status" data-status role="status">${speechSupported() ? "" : "Voice works in Chrome or Edge — type the answer below."}</div>
       ${speechSupported() ? `<div class="center tiny muted vw-cmds">Say “go back”, “repeat”, “change the mobile number” or “help” any time</div>` : ""}
       ${lang === "ta-IN" && talk && !pickVoice("ta-IN") ? `<div class="warn-box small" style="margin-top:8px">${icon("info")}<div>This device has no <b>Tamil voice</b>, so questions are read out in English. Your Tamil answers are still understood.
-        To hear Tamil: on Android, Settings → Text-to-speech → install Tamil; on Windows, Settings → Time &amp; language → Speech → add Tamil.</div></div>` : ""}
+        To hear Tamil: on a computer, open the app in Microsoft Edge, or add Tamil in Windows: Settings → Time &amp; language → Speech → Add voices;
+        on Android, Settings → Text-to-speech → install Tamil.</div></div>` : ""}
       ${s.picker ? pickerHTML(s.picker, choices, val) : ""}
       ${s.picker === "size" ? customSizeHTML(val) : ""}
       <div class="field" data-field="answer" style="margin-top:10px">
@@ -400,6 +387,11 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     input.addEventListener("input", () => { if (rec) { stopAll(); setMic(false); status("Typing — press Next when done."); } });
     box.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => { lang = b.dataset.lang; localStorage.setItem("stm_voice_lang", lang); show(i); }));
     box.querySelector("[data-talk]").addEventListener("click", () => { talk = !talk; localStorage.setItem("stm_voice_talk", talk ? "1" : "0"); show(i, { speak: talk }); });
+    box.querySelector("[data-setup]").addEventListener("click", async () => { // microphone and voice; then the same question again
+      stopAll(); setMic(false);
+      const { openVoiceSetup } = await import("./voicesetup.js");
+      openVoiceSetup({ onClose: () => { if (!closed && !toSummary) show(i, { speak: false }); } });
+    });
     if (window.innerWidth > 640 && !speechSupported()) input.focus();
     const which = nextSay;
     nextSay = "";
@@ -413,7 +405,9 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
   };
   const status = (t) => { const el = box.querySelector("[data-status]"); if (el) el.textContent = t; };
   const setError = (t) => { const el = box.querySelector("[data-err]"); if (el) { el.textContent = t || ""; el.hidden = !t; } };
-  const setMic = (on) => { const b = box.querySelector("[data-mic]"); if (b) { b.classList.toggle("live", on); b.innerHTML = icon(on ? "micOff" : "mic"); } };
+  const setMic = (on) => { const b = box.querySelector("[data-mic]"); if (b) { b.classList.toggle("live", on); if (!on) b.classList.remove("metered"); b.innerHTML = icon(on ? "micOff" : "mic"); } };
+  /** The mic button's ring follows the voice (desktop Chrome), so it is plain to see the microphone hears. */
+  const level = (v) => { const b = box.querySelector("[data-mic].live"); if (b) { b.classList.add("metered"); b.style.setProperty("--lvl", v.toFixed(3)); } };
 
   function ask(prefix = "", instead = "") {
     status(talk ? "Asking…" : "");
@@ -428,8 +422,12 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
     let failed = "";
     const choices = s.choices ? s.choices(data) : [];
     const opt = s.listen || {};
+    const hear = s.lang || lang;
     rec = startListening({
-      lang: s.lang || lang, continuous: false,
+      lang: hear, continuous: false,
+      // the other language at the same time: an answer in Tamil with English chosen (or the other way) is still understood
+      alsoLang: bothLanguages() ? (hear === "ta-IN" ? "en-IN" : "ta-IN") : "",
+      onLevel: level, onHint: (msg) => status(msg),
       silenceMs: opt.silenceMs || (s.long ? 2000 : 0), // longer answers: keep listening through short pauses
       doneWhen: opt.doneWhen ? (t) => opt.doneWhen(t, { partial: phonePartial }) : null, keepAlive: !!opt.keepAlive,
       // likely words: the names on screen, the shop's own names / cities, and answers learned for this question
@@ -452,16 +450,25 @@ export function openVoiceCustomer({ initial = {}, onSaved, onClose, mode = "cust
 
   // ------------------------------------------------------------ understand an answer
   /** Of the engine's guesses (best first), the one that fits this question: a guess naming one of the choices on
-   * screen, else the first guess the question can understand (e.g. 10 digits for a mobile number). */
+   * screen, else the first guess the question can understand (e.g. 10 digits for a mobile number).
+   * Guesses heard in the other language (extra) are used only when none heard in the chosen language fits: in tests
+   * that kept every right answer and understood twice as many answers given in the other language. */
   function bestGuess(s, alts) {
-    const list = alts.filter((a) => clean(a.text));
-    if (list.length < 2) return list[0] || null;
+    const list = alts.filter((a) => clean(a.text) && !a.extra), more = alts.filter((a) => clean(a.text) && a.extra);
     const choices = s.choices ? s.choices(data) : [];
     const n = (x) => clean(x).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
-    const exact = list.find((a) => choices.some((c) => n(c.label) === n(a.text) || n(c.value) === n(a.text)));
+    const isChoice = (a) => choices.some((c) => n(c.label) === n(a.text) || n(c.value) === n(a.text));
+    const fits = (a) => { const r = s.parse(clean(a.text), data, { partial: phonePartial }); return !r.error && !r.partial; };
+    const fromOther = () => more.find(isChoice) || more.find(fits);
+    if (list.length < 2) {
+      const g = list[0];
+      if (!g) return more[0] || null;
+      return !more.length || isChoice(g) || brain.detectCommand(g.text) || fits(g) ? g : fromOther() || g;
+    }
+    const exact = list.find(isChoice);
     if (exact) return exact;
     if (brain.detectCommand(list[0].text)) return list[0];
-    return list.find((a) => { const r = s.parse(clean(a.text), data, { partial: phonePartial }); return !r.error && !r.partial; }) || list[0];
+    return list.find(fits) || fromOther() || list[0];
   }
   const LOW = 0.55; // below this the engine itself is unsure
 

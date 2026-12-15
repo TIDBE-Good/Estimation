@@ -231,7 +231,17 @@ const line = (t) => B.parseProductLine(t, ctx);
   ["membrane door teak finish 6 and half by 3", { req_product_type: "Doors", req_product: "Membrane Door", req_size: "6.5 x 3 ft", req_colour: "Teak" }],
   ["burma teak", { req_product_type: "Timber", req_product: "Burma Teak" }],
   ["twenty sheets waterproof ply three fourth inch", { req_product_type: "Plywood & MDF", req_product: "Waterproof Plywood", est_qty: "20", est_variant: "19 mm" }],
+  // the speech engine's own spelling of an Indian-accent "ten sheets … eight by four"
+  ["then sheets of 18 mm waterproof plywood 8/4", { req_product_type: "Plywood & MDF", req_product: "Waterproof Plywood", est_qty: "10", req_size: "8 x 4 ft", est_variant: "18 mm" }],
+  ["than nos flush door 7/3", { req_product_type: "Doors", req_product: "Flush Door", est_qty: "10", req_size: "7 x 3 ft" }],
+  ["5 flash doors 7/3", { req_product_type: "Doors", req_product: "Flush Door", est_qty: "5", req_size: "7 x 3 ft" }],
+  ["பாத்து சீட் பதினெட்டு எம் எம் வாட்டர் ப்ரூப் வேணும்", { req_product_type: "Plywood & MDF", req_product: "Waterproof Plywood", est_qty: "10", est_variant: "18 mm" }],
 ].forEach(([t, want]) => check("product-line", t, line(t), want));
+// "then" is a count only right before "sheets", "nos", "pieces" …
+check("ten-alike", "then sheets in a sentence", B.understand("then sheets of 18 mm waterproof plywood 8/4", ctx).products.map((x) => x.est_qty), ["10"]);
+check("ten-alike", "plywood then doors", B.understand("commercial plywood then flush doors", ctx).products.map((x) => x.est_qty || ""), ["", ""]);
+check("ten-alike", "tin sheets", B.prep("tin sheets"), "tin sheets");
+check("ten-alike", "and then", B.prep("plywood and then sheets"), "plywood and then sheets");
 
 // ---------------------------------------------------------------- everything in one sentence
 const KNOWN = { name: ["Shankar Ganesh"], city: CITY_KNOWN };

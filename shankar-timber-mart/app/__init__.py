@@ -1,6 +1,7 @@
 """Shankar Timber Mart — Estimation, Sales, Billing & Business Management."""
 import gzip
 import logging
+import mimetypes
 import os
 import secrets
 import sqlite3
@@ -11,6 +12,9 @@ from werkzeug.exceptions import HTTPException
 
 from .db import close_db, connect, database_url, init_schema, is_pg, is_pg_target, table_columns
 from .util import ApiError, now, now_str
+
+# the bundled Lexend font: Windows does not know .woff2, so name its type for every host
+mimetypes.add_type("font/woff2", ".woff2")
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEFAULT_ADMIN_PASSWORD = "Admin@123"
@@ -63,6 +67,38 @@ def migrate(conn):
         cols = table_columns(conn, table)
         if cols and "company_id" not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER")
+    # WhatsApp follow-ups of estimates not yet billed (the table itself comes from schema.sql)
+    cols = table_columns(conn, "estimates")
+    for col, kind in (("followup_stopped_at", "TEXT"), ("followup_stopped_by", "INTEGER"), ("followup_auto_at", "TEXT"),
+                      ("followup_auto_by", "INTEGER"), ("followup_lang", "TEXT"), ("followup_start", "TEXT")):
+        if cols and col not in cols:
+            conn.execute(f"ALTER TABLE estimates ADD COLUMN {col} {kind}")
+    if cols:
+        # follow-ups begun before "Start" existed counted from the estimate date
+        conn.execute("UPDATE estimates SET followup_start = estimate_date WHERE followup_start IS NULL AND "
+                     "(followup_auto_at IS NOT NULL OR id IN (SELECT estimate_id FROM estimate_followups))")
+    # WhatsApp ticks (sent / delivered / read) and read receipts for the customers' messages
+    for table, extra in (("whatsapp_outbox", (("wa_id", "TEXT"),)),
+                         ("whatsapp_chat", (("remote_jid", "TEXT"), ("receipt_at", "TEXT"), ("file_name", "TEXT"),
+                                           ("file_ref", "TEXT")))):
+        tcols = table_columns(conn, table)
+        if not tcols:
+            continue
+        for col, kind in extra + (("ack", "INTEGER NOT NULL DEFAULT 0"), ("delivered_at", "TEXT"), ("seen_at", "TEXT")):
+            if col not in tcols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        if "ack" not in tcols:      # sent before ticks were kept: one tick
+            conn.execute(f"UPDATE {table} SET ack = 1 WHERE status = 'sent'")
+    if table_columns(conn, "whatsapp_outbox"):
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_whatsapp_outbox_wa_id ON whatsapp_outbox(wa_id)")
+    if table_columns(conn, "whatsapp_chat"):    # customers' messages from before: no read receipt is owed for them
+        conn.execute("UPDATE whatsapp_chat SET receipt_at = COALESCE(read_at, created_at) WHERE direction = 'in' "
+                     "AND receipt_at IS NULL AND remote_jid IS NULL")
+    # WhatsApp is linked by QR code only: drop what the removed "link with phone number" left behind
+    if "followup_texts" in cols:   # messages edited by hand are no longer used: forget them
+        conn.execute("UPDATE estimates SET followup_texts = NULL WHERE followup_texts IS NOT NULL")
+    if table_columns(conn, "settings"):
+        conn.execute("DELETE FROM settings WHERE key = 'wa_sender_pair'")
 
 
 def bootstrap_database(path, admin_password=None, upload_dir=None, sample_prices=False):
@@ -153,7 +189,7 @@ def create_app(test_config=None):
         except Exception as exc:  # never block start-up on a backup problem
             log.warning("Automatic backup failed: %s", exc)
 
-    from . import admin, agent, api_core, auth, customers, documents, reports, voice
+    from . import admin, agent, api_core, auth, customers, documents, followups, reports, voice
     app.register_blueprint(auth.bp)
     app.register_blueprint(api_core.bp)
     app.register_blueprint(customers.bp)
@@ -162,6 +198,8 @@ def create_app(test_config=None):
     app.register_blueprint(voice.bp)
     app.register_blueprint(agent.bp)
     app.register_blueprint(admin.bp)
+    app.register_blueprint(followups.bp)
+    app.register_blueprint(followups.sender_bp)
     app.before_request(auth.guard_api)
     app.teardown_appcontext(close_db)
 

@@ -14,6 +14,7 @@ import urllib.request
 
 from .db import rows
 from .settings_store import get_settings
+from .tamil import order_words
 from .util import GSTIN_RE, gstin_checksum_char, model_key
 
 # ------------------------------------------------------------------ number words
@@ -116,6 +117,7 @@ SYNONYMS = {
     "ply": "plywood", "plywoods": "plywood", "plyboard": "plywood", "doors": "door", "windows": "window",
     "aluminum": "aluminium", "alu": "aluminium", "alluminium": "aluminium", "teakwood": "teak", "sheets": "sheet",
     "pieces": "piece", "frames": "frame", "kitchens": "kitchen", "wardrobes": "wardrobe", "boards": "board",
+    "sheeps": "sheet", "flash": "flush",  # how the speech engine often writes "sheets" and "flush" in an Indian accent
     "laminates": "laminate", "veneers": "veneer", "upvc": "upvc", "transportation": "transport",
     "labor": "labour", "installing": "installation", "install": "installation", "planning": "planing",
     "mahagony": "mahogany", "meranthi": "meranti", "padak": "padauk", "thekku": "teak", "flexible": "flexi",
@@ -136,10 +138,14 @@ PHRASES = [(r"\bwater\s*proof\b", "waterproof"), (r"\bply\s*wood\b", "plywood"),
 STOP = {"the", "of", "for", "with", "to", "a", "an", "is", "please", "want", "need", "give", "me", "some", "add",
         "i", "we", "and", "in", "on", "at", "size", "sized", "type", "quality", "number", "nos", "no", "piece", "pcs",
         "sheet", "feet", "inch", "mm", "x", "rupees", "rate", "price", "each", "per", "total", "wood"}
-QTY_UNITS = r"(sheet|sheets|nos|numbers?|pieces?|pcs|doors?|windows?|units?|sets?|planks?|logs?|trips?|days?|hours?|" \
-            r"loads?|frames?|kitchens?|wardrobes?|boards?|lengths?)"
+QTY_UNITS = r"(sheet|sheets|sheeps|nos|numbers?|pieces?|pcs|doors?|windows?|units?|sets?|planks?|logs?|trips?|days?|" \
+            r"hours?|loads?|frames?|kitchens?|wardrobes?|boards?|lengths?)"
 # non-capturing, so re.split() never returns the unit words themselves
 ITEM_START = re.compile(r"(?=\b\d+(?:\.\d+)?\s+" + QTY_UNITS.replace("(", "(?:", 1) + r"\b)")
+# "ten" in an Indian accent is often written "then" / "than": a count when "sheets", "nos", "pieces" … follows
+# ("then sheets of 18 mm plywood" = 10 sheets; "plywood and then doors", "tin sheets" are left alone)
+TEN_HEARD = re.compile(r"(?<!\band )\b(?:then|than|den) "
+                       r"(?=(?:sheets|sheeps|nos|numbers?|pieces?|pcs|pc|units|sets|bundles|lengths)\b)")
 SERVICE_CUES = r"(transport|loading unloading|loading|unloading|labour|installation|cutting|planing|discount|note|notes)"
 
 
@@ -148,7 +154,8 @@ def normalize(text):
     t = re.sub(r"(?<=\d),(?=\d{3})", "", t)  # 1,200 -> 1200
     t = re.sub(r"[“”‘’]", "", t)
     t = re.sub(r"\s*([,;])\s*", r" \1 ", t)  # "two, five" -> "two , five" so number words are seen
-    t = words_to_numbers(re.sub(r"\s+", " ", t).strip())
+    t = TEN_HEARD.sub("10 ", order_words(re.sub(r"\s+", " ", t).strip()))  # Tamil numbers and shop words -> English
+    t = words_to_numbers(t)
     for pat, rep in PHRASES:
         t = re.sub(pat, rep, t)
     t = re.sub(r"\s+", " ", t).strip()
@@ -470,6 +477,11 @@ def parse_segment(seg, cat, force=None):
     if missing_model:
         item["assumed"].append(f"model {missing_model} not found — matched by name")
     s = " " + rest + " "
+    # "eight by four" comes from the speech engine as "8/4": a size when the first number is not the smaller one
+    # ("8/4" sheet, "7/3" door, "4/4" timber); "3/4 inch" stays a fraction. Only inside an item, so an address
+    # such as "12/3 Gandhi Street" is kept as it is.
+    s = re.sub(r"(?<![\d./])(\d{1,2})\s*/\s*(\d{1,2})(?![\d./])",
+               lambda m: f"{m.group(1)} x {m.group(2)}" if int(m.group(1)) >= int(m.group(2)) else m.group(0), s)
 
     # rate
     m = re.search(r"(?:\brate\s*(?:is)?|@|\bat)\s*(?:rupees\s*)?" + NUM + r"(?:\s*rupees)?", s) or \

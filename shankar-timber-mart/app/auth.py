@@ -98,6 +98,8 @@ def guard_api():
     """Registered as before_request for /api routes."""
     if not request.path.startswith("/api/"):
         return None
+    if request.path.startswith("/api/wa-sender/"):
+        return None  # the WhatsApp sender program: no login, it proves itself with its own key (followups.py)
     load_user()
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         # JSON-only APIs + double-submit token defeat CSRF (form posts cannot set these).

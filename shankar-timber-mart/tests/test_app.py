@@ -634,6 +634,30 @@ def test_assistant_parse(admin):
     assert (t["name"], t["qty"], t["length"], t["width"], t["thickness"]) == ("Burma Teak", 3, 10, 6, 4)
 
 
+def test_assistant_parse_indian_accent_and_tamil(admin):
+    """What the speech engine writes for Indian English and Tamil: "ten" as "then", "eight by four" as "8/4",
+    Tamil numbers and English shop words in Tamil letters."""
+    def item(text):
+        items = admin.ok("post", "/api/assistant/parse", {"text": text})["items"]
+        assert len(items) == 1, (text, items)
+        i = items[0]
+        return i["name"], i["variant_name"], i["qty"], i["length"], i["width"]
+    assert item("then sheets of 18 mm waterproof plywood 8/4") == ("Waterproof Plywood", "18 mm", 10, 8, 4)
+    assert item("than nos flush door 7/3") == ("Flush Door", None, 10, 7, 3)
+    assert item("10 sheets 18 mm waterproof plywood 7/4")[3:] == (7, 4)  # the size said, not the usual 8 x 4
+    assert item("பாத்து சீட் பதினெட்டு எம் எம் வாட்டர் ப்ரூப் வேணும்")[:3] == ("Waterproof Plywood", "18 mm", 10)
+    assert item("இருபத்தைந்து சீட் பன்னிரண்டு எம் எம் கமர்ஷியல் பிளைவுட் எட்டுக்கு நாலு") == (
+        "Commercial Plywood", "12 mm", 25, 8, 4)
+    assert item("அஞ்சு ஃப்ளஷ் டோர் ஏழுக்கு மூணு") == ("Flush Door", None, 5, 7, 3)
+    # left alone: "and then", "tin sheets", a fraction, a door number in an address
+    said = lambda t: admin.ok("post", "/api/assistant/parse", {"text": t})  # noqa: E731
+    assert not any(i["qty"] == 10 for i in said("plywood and then sheets")["items"])
+    assert said("tin sheets")["items"] == []
+    assert "3/4" in said("3/4 inch teak")["normalized_text"]
+    assert said("customer ravi address 12/3 gandhi street 5 nos flush door")["customer"]["address"].startswith("12/3 ")
+    assert said("போன் ஒன்பது எட்டு நான்கு இரண்டு ஆறு ஒன்று இரண்டு ஐந்து ஏழு எட்டு")["customer"]["phone"] == "9842612578"
+
+
 def _set_model(admin, name, model):
     p = product(admin, name)
     body = {**p, "model_no": model, "variants": p["variants"]}
@@ -762,6 +786,13 @@ def test_ai_assistant_understands_and_analyses(admin, app):
     assert d2["understood"]["intent"] == "sales" and d2["understood"]["period"] == "last month"
     d = _ask(admin, "who owes money?")
     assert d["understood"]["intent"] == "dues" and inr(balance) in d["reply"]["say"] and "Murugan Traders" in d["reply"]["say"]
+    # "who owes us money" as the speech engine writes it in an Indian accent
+    for heard in ("who owns as money this month", "who was as money this month", "who owns US money"):
+        assert _ask(admin, heard)["understood"]["intent"] == "dues", heard
+    assert _ask(admin, "money received this month")["understood"]["intent"] == "collections"
+    # a question heard in English and in Tamil: the first hearing that makes sense is used
+    d = _ask(admin, "interior veerappanai available", alts=["இன்றைய விற்பனை எவ்வளவு"])
+    assert d["understood"]["intent"] == "sales" and d["reply"]["lang"] == "ta"
     d = _ask(admin, "murugan balance")
     assert d["understood"]["customer"] == "Murugan Traders" and inr(balance) in d["reply"]["say"]
     assert any(a.get("wa") for a in d["reply"]["actions"])  # WhatsApp reminder button
@@ -846,11 +877,17 @@ def test_companies_settings_logo_and_theme(admin, app):
     assert "companies" not in meta
     assert admin.ok("get", "/api/public-meta")["company"]["theme"] == "forest"
     assert admin.get("/api/logo").data == PNG_1PX
-    # the active company cannot be deleted; an unused inactive one can
-    assert admin.req("delete", f"/api/admin/companies/{second}").status_code == 400
+    # an unused company is deleted without typing its name
     third = admin.ok("post", "/api/admin/companies", {"company_name": "Third Co"})["company_id"]
     admin.ok("delete", f"/api/admin/companies/{third}")
     assert admin.req("get", f"/api/admin/settings?company={third}").status_code == 404
+    # the active company can be deleted too: the next one becomes active
+    r = admin.ok("delete", f"/api/admin/companies/{second}")
+    assert r["was_active"] and r["active_id"] == first
+    assert admin.ok("get", "/api/meta")["settings"]["company_name"] == "SHANKAR TIMBER MART"
+    # the last company stays (the app needs one)
+    assert admin.ok("get", f"/api/admin/companies/{first}/usage")["blocked"]
+    assert admin.req("delete", f"/api/admin/companies/{first}").status_code == 409
 
 
 def test_bills_numbered_and_printed_per_company(admin, app):
@@ -874,9 +911,31 @@ def test_bills_numbered_and_printed_per_company(admin, app):
     for url in (f"/api/pdf/invoice/{inv1['id']}", f"/api/pdf/invoice/{inv2['id']}", f"/api/pdf/estimate/{e2['id']}"):
         r = admin.get(url)
         assert r.status_code == 200 and r.data[:4] == b"%PDF"
-    # a company with bills is kept
+    # deleting a company with documents: its name must be typed; everything it issued goes, the other stays
     admin.ok("post", f"/api/admin/companies/{first}/activate")
-    assert admin.req("delete", f"/api/admin/companies/{second}").status_code == 400
+    u = admin.ok("get", f"/api/admin/companies/{first}/usage")
+    assert (u["estimates"], u["invoices"], u["receipts"], u["is_active"], u["blocked"]) == (1, 1, 1, True, None)
+    assert admin.req("delete", f"/api/admin/companies/{first}").status_code == 400
+    assert admin.req("delete", f"/api/admin/companies/{first}", {"confirm_name": "wrong"}).status_code == 400
+    assert admin.get(f"/api/invoices/{inv1['id']}").status_code == 200          # nothing deleted yet
+    r = admin.ok("delete", f"/api/admin/companies/{first}", {"confirm_name": " shankar timber mart "})
+    assert r["deleted"] == {"estimates": 1, "invoices": 1, "receipts": 1} and r["was_active"] and r["active_id"] == second
+    assert r["backup"] and os.path.exists(os.path.join(app.config["BACKUP_DIR"], r["backup"]))
+    for url in (f"/api/estimates/{e1['id']}", f"/api/invoices/{inv1['id']}", f"/api/pdf/invoice/{inv1['id']}"):
+        assert admin.get(url).status_code == 404
+    assert admin.get(f"/api/invoices/{inv2['id']}").status_code == 200 and admin.get(f"/api/estimates/{e2['id']}").status_code == 200
+    assert admin.ok("get", "/api/meta")["settings"]["company_name"] == "Second Co"
+    assert [c["id"] for c in admin.ok("get", "/api/admin/companies")["companies"]] == [second]
+    assert admin.get(f"/api/customers/{cust['id']}").status_code == 200            # customers are shared: kept
+    from app.db import connect
+    conn = connect(app.config["DATABASE"])
+    left = [conn.execute(q, (first,)).fetchone()[0] for q in (
+        "SELECT COUNT(*) FROM estimates WHERE company_id = ?", "SELECT COUNT(*) FROM invoices WHERE company_id = ?",
+        "SELECT COUNT(*) FROM payments WHERE company_id = ?")]
+    orphans = conn.execute("SELECT COUNT(*) FROM doc_items WHERE (doc_type = 'estimate' AND doc_id NOT IN "
+                           "(SELECT id FROM estimates)) OR (doc_type = 'invoice' AND doc_id NOT IN (SELECT id FROM invoices))").fetchone()[0]
+    conn.close()
+    assert left == [0, 0, 0] and orphans == 0
 
 
 def test_old_single_company_settings_become_first_company(tmp_path, monkeypatch):
@@ -949,3 +1008,381 @@ def test_sample_prices_make_every_product_billable(tmp_path, monkeypatch):
     admin.ok("put", "/api/admin/price-list", {"products": [{"product_id": ply["id"], "price": 99}]})
     create_app({"TESTING": True, "SAMPLE_PRICES": True})
     assert product(admin, "Commercial Plywood")["price"] == 99
+
+
+def test_whatsapp_followups_for_estimates_not_billed(admin, app):
+    from datetime import datetime, timedelta
+    from app.db import connect
+    ids = set_prices(admin)
+    day = lambda n: (datetime.now() - timedelta(days=n)).strftime("%Y-%m-%d")  # noqa: E731
+    item = {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}
+    cust = new_customer(admin, name="Ravi")
+    est = lambda n: admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "estimate_date": day(n),  # noqa: E731
+                                                        "items": [item]})["estimate"]
+    e3, e0, e90, eb = est(3), est(0), est(90), est(2)
+    fu = lambda: {x["id"]: x for x in admin.ok("get", "/api/followups")["items"]}  # noqa: E731
+
+    def started(eid, n):  # pretend the follow-up was started n days ago
+        conn = connect(app.config["DATABASE"])
+        conn.execute("UPDATE estimates SET followup_start = ? WHERE id = ?", (day(n), eid))
+        conn.execute("UPDATE estimate_followups SET sent_at = ? WHERE estimate_id = ?", (day(n) + " 10:00:00", eid))
+        conn.commit()
+        conn.close()
+
+    # every estimate not billed is listed, however old; nothing goes until it is started
+    act = fu()
+    assert {e3["id"], e0["id"], e90["id"], eb["id"]} <= set(act)
+    assert all(act[i]["state"] == "not_started" and act[i]["day"] is None for i in (e3["id"], e90["id"]))
+    assert act[e90["id"]]["sent_count"] == 0 and "dots" not in act[e90["id"]] and "msg_day" not in act[e90["id"]]
+    # by hand: the first send starts the 7 days (day 1 today); one message a day — not twice, undo, again
+    assert admin.ok("post", f"/api/followups/{e3['id']}/sent", {"lang": "ta"})["day"] == 1
+    assert admin.req("post", f"/api/followups/{e3['id']}/sent", {}).status_code == 409
+    x = fu()[e3["id"]]
+    assert x["state"] == "sent_today" and x["sent_count"] == 1
+    assert e3["number"] in x["messages"]["en"] and "Ravi" in x["messages"]["ta"] and "thank you for visiting" in x["messages"]["en"]
+    admin.ok("delete", f"/api/followups/{e3['id']}/sent")
+    admin.ok("post", f"/api/followups/{e3['id']}/sent", {})
+    # three days later it is day 4, waiting to be sent
+    started(e3["id"], 3)
+    x = fu()[e3["id"]]
+    assert x["state"] == "due" and x["day"] == 4 and x["sent_count"] == 1
+    # after 7 days: over; sending by hand is refused, Start runs it again from day 1
+    started(e90["id"], 9)
+    assert fu()[e90["id"]]["state"] == "finished"
+    assert admin.req("post", f"/api/followups/{e90['id']}/sent", {}).status_code == 409
+    admin.ok("post", f"/api/followups/{e90['id']}/auto", {"lang": "en"})
+    assert fu()[e90["id"]]["day"] == 1
+    # the number of days is chosen in Settings → WhatsApp and every follow-up follows it
+    for bad in (0, 91, 911, "x"):
+        assert admin.req("put", "/api/followups/sender", {"days": bad}).status_code == 400
+    assert admin.ok("put", "/api/followups/sender", {"days": 3, "send_time": "09:30"})["days"] == 3
+    data = admin.ok("get", "/api/followups")
+    x = {i["id"]: i for i in data["items"]}[e3["id"]]
+    assert data["days"] == 3 and x["state"] == "finished"
+    admin.ok("put", "/api/followups/sender", {"days": 10})
+    x = fu()[e3["id"]]
+    assert x["state"] == "due" and x["day"] == 4
+    assert "do you need any change" in x["messages"]["en"]          # a reminder in between
+    started(e3["id"], 9)
+    assert "last reminder" in fu()[e3["id"]]["messages"]["en"]      # the last day gets the last message
+    assert admin.ok("put", "/api/followups/sender", {"days": 90})["days"] == 90    # up to 90 days
+    started(e3["id"], 60)
+    x = fu()[e3["id"]]
+    assert x["state"] == "due" and x["day"] == 61 and x["messages"]["en"]
+    admin.ok("put", "/api/followups/sender", {"days": 7})
+    started(e3["id"], 3)
+    # stop / resume
+    admin.ok("post", f"/api/followups/{eb['id']}/stop")
+    assert eb["id"] not in fu() and admin.req("post", f"/api/followups/{eb['id']}/sent", {}).status_code == 409
+    admin.ok("post", f"/api/followups/{eb['id']}/resume")
+    assert fu()[eb["id"]]["state"] == "not_started"
+    # billing ends the follow-up; a followed-up estimate shows as billed
+    admin.ok("post", f"/api/estimates/{e3['id']}/convert", {})
+    assert e3["id"] not in fu()
+    assert admin.req("post", f"/api/followups/{e3['id']}/sent", {}).status_code == 409
+    # staff who may not see every customer see only their own estimates
+    emp = make_employee(admin, app, perm_view_all_customers=False)
+    assert emp.ok("get", "/api/followups")["items"] == []
+    assert emp.req("post", f"/api/followups/{eb['id']}/sent", {}).status_code == 404
+    assert emp.req("post", "/api/followups/sender/key", {}).status_code == 403
+    # staff Settings page: they may set the time and days and link WhatsApp, but not unlink the number
+    assert emp.ok("put", "/api/followups/sender", {"days": 5, "send_time": "09:30"})["days"] == 5
+    assert admin.ok("get", "/api/followups/sender")["send_time"] == "09:30"
+    assert "qr" in emp.ok("get", "/api/followups/sender")
+    assert emp.req("put", "/api/followups/sender", {"logout": True}).status_code == 403
+    assert emp.req("put", "/api/followups/sender", {"days": 91}).status_code == 400
+    admin.ok("put", "/api/followups/sender", {"days": 7, "send_time": "10:00"})
+
+
+def test_whatsapp_followups_start_all(admin, app):
+    ids = set_prices(admin)
+    item = {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}
+    cust = new_customer(admin, name="Ravi")
+    ests = [admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [item]})["estimate"] for _ in range(3)]
+    fu = lambda: {x["id"]: x for x in admin.ok("get", "/api/followups")["items"]}  # noqa: E731
+    admin.ok("post", f"/api/followups/{ests[0]['id']}/auto", {"lang": "en"})        # one already running
+    before = fu()
+    assert not before[ests[0]["id"]]["startable"] and before[ests[1]["id"]]["startable"]
+    want = sum(1 for x in before.values() if x["startable"])
+    r = admin.ok("post", "/api/followups/auto-all", {"lang": "ta"})
+    assert r["started"] == want >= 2 and r["queued"] == want
+    after = fu()
+    assert all(after[e["id"]]["auto"] and not after[e["id"]]["startable"] for e in ests)
+    assert admin.ok("post", "/api/followups/auto-all", {})["started"] == 0          # nothing left to start
+    # days made shorter in Settings: a waiting message for a day past the new last day does not go
+    from app.db import connect
+    conn = connect(app.config["DATABASE"])
+    conn.execute("UPDATE whatsapp_outbox SET day = 5 WHERE estimate_id = ?", (ests[1]["id"],))
+    conn.commit()
+    conn.close()
+    admin.ok("put", "/api/followups/sender", {"days": 3})
+    H = {"X-Sender-Key": admin.ok("post", "/api/followups/sender/key", {})["key"]}
+    sender = app.test_client()
+    items = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"]
+    assert items and all(i["phone"] for i in items)                                   # the others still go
+    conn = connect(app.config["DATABASE"])
+    row = conn.execute("SELECT status, error FROM whatsapp_outbox WHERE estimate_id = ? AND day = 5", (ests[1]["id"],)).fetchone()
+    conn.close()
+    assert row[0] == "cancelled" and "shortened" in row[1]
+    # staff who may not see every customer start nothing of others
+    emp = make_employee(admin, app, perm_view_all_customers=False)
+    assert emp.ok("post", "/api/followups/auto-all", {})["started"] == 0
+
+
+def test_whatsapp_chat_with_customer(admin, app):
+    ids = set_prices(admin)
+    item = {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}
+    cust = new_customer(admin, name="Ravi", phone="9876543210")
+    est = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [item]})["estimate"]
+    H = {"X-Sender-Key": admin.ok("post", "/api/followups/sender/key", {})["key"]}
+    sender = app.test_client()
+    # nothing yet; an empty message is refused
+    assert admin.ok("get", f"/api/followups/{est['id']}/chat")["items"] == []
+    assert admin.req("post", f"/api/followups/{est['id']}/chat", {"body": "  "}).status_code == 400
+    assert admin.req("post", f"/api/followups/{est['id']}/chat", {"body": "x" * 2001}).status_code == 400
+    # a message typed in the app goes first in the sender's queue, ahead of follow-up messages
+    admin.ok("post", f"/api/followups/{est['id']}/auto", {"lang": "en"})
+    admin.ok("post", f"/api/followups/{est['id']}/chat", {"body": "Hello Ravi, the plywood is in stock."})
+    out = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"]
+    assert out[0]["kind"] == "chat" and out[0]["phone"] == "919876543210" and out[0]["body"].startswith("Hello Ravi")
+    assert out[1].get("kind") is None                       # the day-1 follow-up message
+    assert sender.post("/api/wa-sender/result", json={"id": out[0]["id"], "kind": "chat", "ok": True, "wa_id": "W1"},
+                       headers=H).status_code == 200
+    sender.post("/api/wa-sender/result", json={"id": out[1]["id"], "ok": True}, headers=H)
+    # its echo from WhatsApp is not stored twice; the customer's reply is kept; strangers' chats are not
+    inc = lambda **kw: sender.post("/api/wa-sender/incoming", json=kw, headers=H).get_json()  # noqa: E731
+    assert not inc(phone="919876543210", body="Hello Ravi, the plywood is in stock.", wa_id="W1", from_me=True)["kept"]
+    assert inc(phone="919876543210", body="Thanks, I will come tomorrow", wa_id="R1", at=1)["kept"]
+    assert not inc(phone="919876543210", body="Thanks, I will come tomorrow", wa_id="R1")["kept"]   # told twice
+    assert not inc(phone="917000000001", body="Not a customer", wa_id="X1")["kept"]
+    assert sender.post("/api/wa-sender/incoming", json={"phone": "x", "body": "", "wa_id": ""}, headers=H).status_code == 400
+    assert app.test_client().post("/api/wa-sender/incoming", json={"phone": "919876543210", "body": "x",
+                                                                    "wa_id": "Z"}).status_code == 401
+    # the row shows the unread reply until the chat is opened
+    row_ = lambda: next(x for x in admin.ok("get", "/api/followups")["items"] if x["id"] == est["id"])  # noqa: E731
+    assert row_()["unread"] == 1
+    chat = admin.ok("get", f"/api/followups/{est['id']}/chat")
+    kinds = [(x["dir"], x["kind"], x["status"]) for x in chat["items"]]
+    assert ("out", "chat", "sent") in kinds and ("out", "followup", "sent") in kinds and ("in", "chat", "sent") in kinds
+    assert len(chat["items"]) == 3 and chat["wa"] == "919876543210"
+    assert row_()["unread"] == 0
+    # a failed chat message shows why
+    admin.ok("post", f"/api/followups/{est['id']}/chat", {"body": "Second"})
+    m = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"][0]
+    sender.post("/api/wa-sender/result", json={"id": m["id"], "kind": "chat", "ok": False, "error": "Not on WhatsApp"}, headers=H)
+    last = next(x for x in admin.ok("get", f"/api/followups/{est['id']}/chat")["items"] if x["body"] == "Second")
+    assert last["status"] == "failed" and last["error"] == "Not on WhatsApp"
+    # staff who may see only their own estimates cannot open this chat
+    emp = make_employee(admin, app, perm_view_all_customers=False)
+    assert emp.req("get", f"/api/followups/{est['id']}/chat").status_code == 404
+    assert emp.req("post", f"/api/followups/{est['id']}/chat", {"body": "hi"}).status_code == 404
+
+
+def test_whatsapp_ticks_and_read_receipts(admin, app):
+    """Ticks as in WhatsApp: clock → ✓ sent → ✓✓ delivered → blue ✓✓ read; the customer sees blue ticks once
+    their message is opened in the app; a message read on the company phone is no longer new in the app."""
+    ids = set_prices(admin)
+    item = {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}
+    cust = new_customer(admin, name="Ravi", phone="9876543210")
+    est = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [item]})["estimate"]
+    H = {"X-Sender-Key": admin.ok("post", "/api/followups/sender/key", {})["key"]}
+    sender = app.test_client()
+    post = lambda path, body: sender.post("/api/wa-sender" + path, json=body, headers=H)  # noqa: E731
+    msgs = lambda: {x["body"]: x for x in admin.ok("get", f"/api/followups/{est['id']}/chat")["items"]}  # noqa: E731
+    admin.ok("post", f"/api/followups/{est['id']}/auto", {"lang": "en"})
+    admin.ok("post", f"/api/followups/{est['id']}/chat", {"body": "Plywood is in stock"})
+    assert msgs()["Plywood is in stock"]["ack"] == 0                             # clock: not sent yet
+    out = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"]
+    chat_m, fu_m = out
+    # a receipt that comes before the app knows the message: "not known yet", so the sender asks again
+    assert post("/receipts", {"items": [{"wa_id": "W1", "status": 3, "at": 1}]}).get_json()["unknown"] == ["W1"]
+    post("/result", {"id": chat_m["id"], "kind": "chat", "ok": True, "wa_id": "W1"})
+    post("/result", {"id": fu_m["id"], "ok": True, "wa_id": "F1"})
+    m = msgs()
+    fu_body = next(b for b, x in m.items() if x["kind"] == "followup")
+    assert m["Plywood is in stock"]["ack"] == 1 and m[fu_body]["ack"] == 1     # ✓ sent
+    # the follow-up's own echo from WhatsApp is not shown a second time
+    assert not post("/incoming", {"phone": "919876543210", "body": fu_body, "wa_id": "F1", "from_me": True}).get_json()["kept"]
+    r = post("/receipts", {"items": [{"wa_id": "W1", "status": 3, "at": 1}, {"wa_id": "F1", "status": 3},
+                                     {"wa_id": "OTHER", "status": 4}, {"wa_id": "W1", "status": "x"}]}).get_json()
+    assert r["unknown"] == ["OTHER"]
+    m = msgs()
+    assert m["Plywood is in stock"]["ack"] == 2 and m["Plywood is in stock"]["delivered_at"]   # ✓✓ delivered
+    assert m[fu_body]["ack"] == 2
+    post("/receipts", {"items": [{"wa_id": "W1", "status": 4}, {"wa_id": "F1", "status": 5}]})
+    m = msgs()
+    assert m["Plywood is in stock"]["ack"] == 3 and m["Plywood is in stock"]["seen_at"] and m[fu_body]["ack"] == 3
+    post("/receipts", {"items": [{"wa_id": "W1", "status": 3}, {"wa_id": "W1", "status": 0}]})
+    assert msgs()["Plywood is in stock"]["ack"] == 3                             # never goes back
+    assert len(msgs()) == 2
+    # WhatsApp refuses a message after it was sent: it shows as not sent
+    admin.ok("post", f"/api/followups/{est['id']}/chat", {"body": "Second"})
+    m2 = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"][0]
+    post("/result", {"id": m2["id"], "kind": "chat", "ok": True, "wa_id": "W2"})
+    post("/receipts", {"items": [{"wa_id": "W2", "status": 0}]})
+    x = msgs()["Second"]
+    assert x["status"] == "failed" and "did not accept" in x["error"]
+    # a message typed on the company phone itself starts at ✓ and gets its ticks too
+    post("/incoming", {"phone": "919876543210", "body": "From phone", "wa_id": "P1", "from_me": True})
+    assert msgs()["From phone"]["ack"] == 1
+    post("/receipts", {"items": [{"wa_id": "P1", "status": 4}]})
+    assert msgs()["From phone"]["ack"] == 3
+    # the customer's reply: no blue ticks for them until it is opened in the app
+    jid = "919876543210@s.whatsapp.net"
+    post("/incoming", {"phone": "919876543210", "body": "Coming tomorrow", "wa_id": "R1", "jid": jid})
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["reads"] == []
+    msgs()                                                                         # opened in the app
+    reads = sender.get("/api/wa-sender/outbox", headers=H).get_json()["reads"]
+    assert [(r["wa_id"], r["jid"]) for r in reads] == [("R1", jid)]
+    post("/reads", {"ids": [r["id"] for r in reads] + ["x"]})
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["reads"] == []   # told once
+    # a reply read on the company phone is no longer "new" in the app, and needs no receipt from the app
+    row_ = lambda: next(x for x in admin.ok("get", "/api/followups")["items"] if x["id"] == est["id"])  # noqa: E731
+    post("/incoming", {"phone": "919876543210", "body": "Price?", "wa_id": "R2", "jid": jid})
+    assert row_()["unread"] == 1
+    post("/receipts", {"items": [{"wa_id": "R2", "status": 4}]})
+    assert row_()["unread"] == 0
+    msgs()
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["reads"] == []
+    # a bad chat address is not kept (no receipt can be sent for it); the sender key is needed
+    post("/incoming", {"phone": "919876543210", "body": "Bad jid", "wa_id": "R3", "jid": "x@g.us"})
+    msgs()
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["reads"] == []
+    assert app.test_client().post("/api/wa-sender/receipts", json={"items": []}).status_code == 401
+    assert app.test_client().post("/api/wa-sender/reads", json={"ids": []}).status_code == 401
+    assert post("/receipts", {"items": "x"}).status_code == 400
+
+
+def test_send_invoice_pdf_straight_on_whatsapp(admin, app, tmp_path):
+    """Company WhatsApp connected: an invoice / estimate PDF goes straight to the customer with its message."""
+    ids = set_prices(admin)
+    item = {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}
+    cust = new_customer(admin, name="Hiie", phone="8976347623")
+    est = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "items": [item]})["estimate"]
+    inv = admin.ok("post", f"/api/estimates/{est['id']}/convert", {})["invoice"]
+    H = {"X-Sender-Key": admin.ok("post", "/api/followups/sender/key", {})["key"]}
+    sender = app.test_client()
+    send = lambda **kw: admin.req("post", "/api/followups/send-doc", {"kind": "invoice", "id": inv["id"],  # noqa: E731
+                                                                       "phone": "8976347623", "body": "Thank you", **kw})
+    # not connected: refused (the dialog then offers the other ways), nothing queued
+    assert admin.ok("get", "/api/followups/wa-status")["ready"] is False
+    r = send()
+    assert r.status_code == 409 and "not connected" in r.get_json()["error"]
+    sender.post("/api/wa-sender/state", json={"state": "open", "me": "918925845871", "name": "Shop"}, headers=H)
+    assert admin.ok("get", "/api/followups/wa-status")["ready"] is True
+    # bad input
+    assert send(phone="12345").status_code == 400
+    assert send(kind="receipt").status_code == 404 and send(id=999999).status_code == 404
+    assert send(body="x" * 1001).status_code == 400
+    # sent: the PDF waits for the sender, with the message as its caption
+    r = send()
+    assert r.status_code == 200
+    sent = r.get_json()
+    assert sent["phone"] == "918976347623" and sent["file_name"].startswith("Invoice_") and sent["file_name"].endswith(".pdf")
+    st = lambda: admin.ok("get", f"/api/followups/messages/{sent['id']}")  # noqa: E731
+    assert st()["status"] == "queued" and st()["ack"] == 0
+    out = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"]
+    assert len(out) == 1 and out[0]["kind"] == "chat" and out[0]["file_name"] == sent["file_name"]
+    assert out[0]["body"] == "Thank you" and out[0]["phone"] == "918976347623"
+    pdf = sender.get(f"/api/wa-sender/file/{out[0]['id']}", headers=H)
+    assert pdf.status_code == 200 and pdf.data.startswith(b"%PDF")
+    assert app.test_client().get(f"/api/wa-sender/file/{out[0]['id']}").status_code == 401
+    # sent → ticks; the stored PDF is gone once sent
+    sender.post("/api/wa-sender/result", json={"id": out[0]["id"], "kind": "chat", "ok": True, "wa_id": "D1"}, headers=H)
+    assert st()["status"] == "sent" and st()["ack"] == 1
+    assert sender.get(f"/api/wa-sender/file/{out[0]['id']}", headers=H).status_code == 404
+    assert not list((tmp_path / "wa_files").glob("*.pdf"))
+    sender.post("/api/wa-sender/receipts", json={"items": [{"wa_id": "D1", "status": 3}]}, headers=H)
+    assert st()["ack"] == 2
+    sender.post("/api/wa-sender/receipts", json={"items": [{"wa_id": "D1", "status": 4}]}, headers=H)
+    assert st()["ack"] == 3
+    # its echo is not stored twice; it shows in the customer's chat with the PDF's name
+    sender.post("/api/wa-sender/incoming", json={"phone": "918976347623", "body": "📄 x.pdf", "wa_id": "D1",
+                                                 "from_me": True}, headers=H)
+    # an estimate can go too; a failed one drops its PDF and says why
+    r = admin.req("post", "/api/followups/send-doc", {"kind": "estimate", "id": est["id"], "phone": "+91 89763 47623"})
+    e_id = r.get_json()["id"]
+    m = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"][0]
+    assert m["file_name"].startswith("Quotation_") and m["body"] == ""
+    sender.post("/api/wa-sender/result", json={"id": m["id"], "kind": "chat", "ok": False, "error": "This number is not on WhatsApp"}, headers=H)
+    f = admin.ok("get", f"/api/followups/messages/{e_id}")
+    assert f["status"] == "failed" and "not on WhatsApp" in f["error"]
+    assert not list((tmp_path / "wa_files").glob("*.pdf"))
+    chat = admin.ok("get", f"/api/followups/{est['id']}/chat")["items"]
+    docs = [x for x in chat if x.get("file_name")]
+    assert [x["file_name"][:8] for x in docs] == ["Invoice_", "Quotatio"] and docs[0]["ack"] == 3
+    # someone else's message is not shown to staff; staff who may not see the invoice cannot send it
+    emp = make_employee(admin, app, perm_view_all_customers=False)
+    assert emp.req("get", f"/api/followups/messages/{sent['id']}").status_code == 404
+    assert emp.req("post", "/api/followups/send-doc", {"kind": "invoice", "id": inv["id"],
+                                                       "phone": "8976347623"}).status_code == 404
+
+
+def test_whatsapp_followups_sent_automatically(admin, app):
+    from datetime import datetime, timedelta
+    ids = set_prices(admin)
+    day = lambda n: (datetime.now() - timedelta(days=n)).strftime("%Y-%m-%d")  # noqa: E731
+    item = {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}
+    cust = new_customer(admin, name="Ravi")
+    e1 = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "estimate_date": day(1), "items": [item]})["estimate"]
+    e2 = admin.ok("post", "/api/estimates", {"customer_id": cust["id"], "estimate_date": day(0), "items": [item]})["estimate"]
+    # company WhatsApp number in the settings: 10 digits only
+    assert admin.req("put", "/api/admin/settings", {"whatsapp_number": "12345"}).status_code == 400
+    admin.ok("put", "/api/admin/settings", {"whatsapp_number": "+91 98422 12578"})
+    assert admin.ok("get", "/api/followups/sender")["company_whatsapp"] == "9842212578"
+    # the sender program needs its key
+    sender = app.test_client()
+    assert sender.get("/api/wa-sender/outbox").status_code == 401
+    key = admin.ok("post", "/api/followups/sender/key", {})["key"]
+    H = {"X-Sender-Key": key}
+    assert sender.post("/api/wa-sender/state", json={"state": "qr", "qr": "data:image/png;base64,AAAA"}, headers=H).status_code == 200
+    st = admin.ok("get", "/api/followups/sender")
+    assert st["online"] and st["state"] == "qr" and st["qr"].startswith("data:image/png")
+    sender.post("/api/wa-sender/state", json={"state": "open", "me": "919842212578:5@s.whatsapp.net", "name": "Shop"}, headers=H)
+    assert admin.ok("get", "/api/followups/sender")["ready"]
+    # start automatic: today's message goes at once (whatever the send time)
+    admin.ok("put", "/api/followups/sender", {"send_time": "23:59"})
+    r = admin.ok("post", f"/api/followups/{e1['id']}/auto", {"lang": "ta"})
+    assert r["queued"] == 1
+    states = {x["id"]: x["state"] for x in admin.ok("get", "/api/followups")["items"]}
+    assert states[e1["id"]] == "queued" and states[e2["id"]] == "not_started"
+    assert admin.req("post", f"/api/followups/{e1['id']}/sent", {}).status_code == 409   # already going
+    out = sender.get("/api/wa-sender/outbox", headers=H).get_json()
+    assert len(out["items"]) == 1 and out["items"][0]["phone"] == "919876543210" and "வணக்கம் Ravi" in out["items"][0]["body"]
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"] == []     # taken once
+    sender.post("/api/wa-sender/result", json={"id": out["items"][0]["id"], "ok": True}, headers=H)
+    # the sender may report the same message again (it was not sure the first report arrived): counted once
+    assert sender.post("/api/wa-sender/result", json={"id": out["items"][0]["id"], "ok": True}, headers=H).status_code == 200
+    assert sender.post("/api/wa-sender/result", json={"id": out["items"][0]["id"], "ok": False}, headers=H).status_code == 200
+    assert sender.post("/api/wa-sender/result", json={"id": "x"}, headers=H).status_code == 404
+    x = {x["id"]: x for x in admin.ok("get", "/api/followups")["items"]}[e1["id"]]
+    assert x["state"] == "sent_today" and x["day"] == 1 and x["auto"] and x["sent_count"] == 1
+    assert admin.req("delete", f"/api/followups/{e1['id']}/sent").status_code == 409     # sent for real
+    # messages are no longer edited by hand
+    assert admin.req("put", f"/api/followups/{e2['id']}/message", {"text": "Hi"}).status_code in (404, 405)
+    # start another; a failure is shown and can be tried again
+    assert admin.ok("post", f"/api/followups/{e2['id']}/auto", {"lang": "en"})["queued"] == 1
+    m = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"][0]
+    assert m["body"].startswith("Hello Ravi, thank you for visiting")
+    # WhatsApp connection dropped while sending: offered again, not marked failed
+    sender.post("/api/wa-sender/result", json={"id": m["id"], "ok": False, "retry": True, "error": "Connection Closed"}, headers=H)
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"][0]["id"] == m["id"]
+    sender.post("/api/wa-sender/result", json={"id": m["id"], "ok": False, "error": "Not on WhatsApp"}, headers=H)
+    x = {x["id"]: x for x in admin.ok("get", "/api/followups")["items"]}[e2["id"]]
+    assert x["state"] == "failed" and x["error"] == "Not on WhatsApp"
+    assert admin.ok("post", f"/api/followups/{e2['id']}/auto", {"lang": "en"})["queued"] == 1
+    # billing cancels a message still waiting
+    admin.ok("post", f"/api/estimates/{e2['id']}/convert", {})
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"] == []
+    # unlink request reaches the sender
+    admin.ok("put", "/api/followups/sender", {"logout": True})
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["command"] == "logout"
+    # once not linked, the old unlink request is dropped (it must not unlink the next phone scanned)
+    sender.post("/api/wa-sender/state", json={"state": "qr", "qr": "data:image/png;base64,AAAA"}, headers=H)
+    assert sender.get("/api/wa-sender/outbox", headers=H).get_json()["command"] == ""
+    # sender window closed / stopped by another sender: shown as not running
+    sender.post("/api/wa-sender/state", json={"state": "closed"}, headers=H)
+    st = admin.ok("get", "/api/followups/sender")
+    assert not st["online"] and st["state"] == "offline"
+    sender.post("/api/wa-sender/state", json={"state": "replaced"}, headers=H)
+    assert admin.ok("get", "/api/followups/sender")["state"] == "replaced"

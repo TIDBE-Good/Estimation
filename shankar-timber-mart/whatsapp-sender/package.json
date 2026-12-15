@@ -1,0 +1,15 @@
+{
+  "name": "stm-whatsapp-sender",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Sends the app's WhatsApp follow-up messages from the shop's own WhatsApp number (linked like WhatsApp Web).",
+  "type": "module",
+  "main": "sender.mjs",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node sender.mjs" },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.2.1",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

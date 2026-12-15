@@ -106,7 +106,7 @@ export const SHOP_SYNONYMS = {
   alamari: "wardrobe", kathavu: "door", kadhavu: "door", kathavugal: "door", jannal: "window", janal: "window",
   thekku: "teak", tekku: "teak", teakwood: "teak", maram: "wood", wooden: "wood", palagai: "board", chowkat: "frame",
   chaukhat: "frame", chokhat: "frame", nilai: "frame", sattam: "frame", centering: "centring", flexible: "flexi",
-  water: "waterproof", watterproof: "waterproof", waterprof: "waterproof", mahagony: "mahogany", mahogani: "mahogany", meranthi: "meranti", padak: "padauk",
+  water: "waterproof", watterproof: "waterproof", flash: "flush", waterprof: "waterproof", mahagony: "mahogany", mahogani: "mahogany", meranthi: "meranti", padak: "padauk",
   padouk: "padauk", louvre: "louver", louvres: "louver", louvers: "louver", sliding: "slider", slide: "slider",
   openable: "casement", color: "colour", colours: "colour", colors: "colour", gray: "grey", interior: "interiors",
   television: "tv", mdf: "mdf", hdhmr: "hdhmr", shutter: "shuttering", sheets: "sheet", doors: "door", windows: "window",
@@ -120,7 +120,7 @@ export const CATEGORY_WORDS = [
   [/^(?!.*service).*(timber|wood)/i, list("timber wood log teak sal padauk pine mahogany meranti oak maple beech ash")],
   [/interior|modular|kitchen/i, list("kitchen wardrobe interiors modular tv turnkey")],
 ];
-export const QTY_UNITS = list(`sheet sheets nos no number numbers numbr piece pieces pcs pc unit units set sets door doors window windows
+export const QTY_UNITS = list(`sheet sheets sheeps nos no number numbers numbr piece pieces pcs pc unit units set sets door doors window windows
   frame frames plank planks log logs board boards panel panels length lengths qty quantity count bundle bundles`);
 export const QTY_UNITS_TA = list("ஷீட் சீட் ஷீட்ஸ் நம்பர் பீஸ் பீசு எண்ணம் எண்ணிக்கை செட் யூனிட் கதவு கதவுகள் ஜன்னல் ஜன்னல்கள் பலகை");
 

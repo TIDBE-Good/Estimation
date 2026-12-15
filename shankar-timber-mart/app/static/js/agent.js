@@ -7,6 +7,8 @@ import { icon } from "./icons.js";
 import { barChart, bindChartTips, esc, fdate, inr, inr0, modal, store, toast, whatsappLink, whatsappPdf } from "./ui.js";
 import { speechSupported, startListening } from "./assistant.js";
 import { loadMemory, vocabulary } from "./voicelearn.js";
+import { bothLanguages } from "./mic.js";
+import { pickVoice, utterance } from "./voiceout.js";
 
 export const AI_ICON = `<svg class="ai-ic" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="7" height="11" rx="3.5"></rect><path d="M3.5 11a6 6 0 0 0 12 0"></path><path d="M9.5 17v4"></path><path d="M19 1.8l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9z" fill="currentColor" stroke-width="1"></path></svg>`;
 const SPEAKER = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M19 5a10 10 0 0 1 0 14"></path></svg>`;
@@ -20,22 +22,7 @@ const S = { user: null, log: [], ctx: {}, m: null, rec: null, busy: false, navig
   lang: ls.get("stm_ai_lang", ls.get("stm_voice_lang", "en-IN")) === "ta-IN" ? "ta-IN" : "en-IN", talk: ls.get("stm_ai_talk", "1") !== "0" };
 
 // ---------------------------------------------------------------- speech out
-let voices = [];
-const loadVoices = () => { try { voices = window.speechSynthesis?.getVoices() || []; } catch { voices = []; } };
-if (window.speechSynthesis) { loadVoices(); window.speechSynthesis.addEventListener?.("voiceschanged", loadVoices); }
-function pickVoice(lang) {
-  const want = lang.toLowerCase();
-  const score = (v) => {
-    const l = String(v.lang || "").replace("_", "-").toLowerCase();
-    let sc = l === want ? 100 : l.startsWith(want.slice(0, 2)) ? 40 : -1;
-    if (sc < 0) return sc;
-    if (/natural|neural|online/i.test(v.name)) sc += 30;
-    if (/google/i.test(v.name)) sc += 20;
-    if (!v.localService) sc += 5;
-    return sc;
-  };
-  return voices.map((v) => [score(v), v]).filter(([sc]) => sc >= 0).sort((a, b) => b[0] - a[0])[0]?.[1];
-}
+// (the voice — Indian English / Tamil first — and how numbers are read: voiceout.js)
 let speakGen = 0;
 function stopSpeaking() { speakGen++; try { window.speechSynthesis?.cancel(); } catch {} }
 /** Reads a reply aloud in the chosen language (English fallback when the phone has no Tamil voice). */
@@ -50,16 +37,17 @@ function speak(reply, onDone) {
     lang = "en-IN"; text = reply.speak_en;
     if (!S.warnedTa) { S.warnedTa = true; status("This phone has no Tamil voice, so answers are read in English. (Android: Settings → Text-to-speech → add Tamil.)"); }
   }
-  text = text.replace(/₹\s?/g, lang === "ta-IN" ? "ரூபாய் " : "rupees ").replace(/[—–]/g, ", ").replace(/[“”"✨]/g, "").replace(/\s+/g, " ").trim();
-  // long answers are read in sentence-sized parts (some phones stop reading after ~15 seconds)
-  const parts = text.match(/[^.!?।]+[.!?।]?/g) || [text];
-  const v = pickVoice(lang);
+  // English: "₹45,250" is read "rupees forty five thousand two hundred and fifty" (voiceout.js)
+  if (lang === "ta-IN") text = text.replace(/₹\s?/g, "ரூபாய் ");
+  text = text.replace(/[—–]/g, ", ").replace(/[“”"✨]/g, "").replace(/\s+/g, " ").trim();
+  // long answers are read in sentence-sized parts (some phones stop reading after ~15 seconds); a decimal point or
+  // the comma in "1,04,939" does not end a part
+  const parts = text.match(/(?:[^.!?।]|\.(?=\d))+[.!?।]?/g) || [text];
   let i = 0;
   const next = () => {
     if (gen !== speakGen) return;
     if (i >= parts.length) { onDone && onDone(); return; }
-    const u = new SpeechSynthesisUtterance(parts[i++].trim());
-    u.lang = lang; if (v) u.voice = v; u.rate = lang === "ta-IN" ? 0.95 : 1;
+    const u = utterance(parts[i++].trim(), lang, { rate: lang === "ta-IN" ? 0.95 : 1 });
     u.onend = next; u.onerror = () => { if (gen === speakGen) { onDone && onDone(); speakGen++; } };
     synth.speak(u);
   };
@@ -85,6 +73,7 @@ export function openAgent({ ask: question = "" } = {}) {
         <div class="chips" data-lang role="group" aria-label="Language">
           <button class="chip sm" data-l="en-IN">English</button><button class="chip sm" data-l="ta-IN">தமிழ்</button></div>
         <button class="chip sm" data-talk aria-pressed="${S.talk}">${SPEAKER}<span></span></button>
+        <button class="chip sm" data-setup title="Microphone and voice">${icon("settings")} Mic &amp; voice</button>
       </div>
       <div class="ai-log" data-log aria-live="polite"></div>`,
     foot: `<div class="ai-sugg" data-sugg></div>
@@ -114,6 +103,11 @@ export function openAgent({ ask: question = "" } = {}) {
   paintTools();
   el.querySelectorAll("[data-l]").forEach((b) => b.addEventListener("click", () => { S.lang = b.dataset.l; ls.set("stm_ai_lang", S.lang); paintTools(); }));
   el.querySelector("[data-talk]").addEventListener("click", () => { S.talk = !S.talk; ls.set("stm_ai_talk", S.talk ? "1" : "0"); if (!S.talk) stopSpeaking(); paintTools(); });
+  el.querySelector("[data-setup]").addEventListener("click", async () => {
+    stopListening(); stopSpeaking();
+    const { openVoiceSetup } = await import("./voicesetup.js");
+    openVoiceSetup();
+  });
   el.querySelector("[data-askform]").addEventListener("submit", (e) => {
     e.preventDefault();
     const inp = el.querySelector("[name=q]");
@@ -302,7 +296,13 @@ function setMic(on) {
   const b = S.m?.el.querySelector("[data-mic]");
   if (!b) return;
   b.classList.toggle("on", on);
+  if (!on) b.classList.remove("metered");
   b.setAttribute("aria-label", on ? "Stop listening" : "Speak");
+}
+/** The mic's ring follows the voice (desktop Chrome): plain to see that the microphone hears. */
+function level(v) {
+  const b = S.m?.el.querySelector("[data-mic].on");
+  if (b) { b.classList.add("metered"); b.style.setProperty("--lvl", v.toFixed(3)); }
 }
 function stopListening() { const r = S.rec; S.rec = null; setMic(false); try { r?.stop(); } catch {} }
 function listen() {
@@ -315,6 +315,9 @@ function listen() {
   let failed = false;
   S.rec = startListening({
     lang: S.lang, continuous: false, phrases: phrases(),
+    // the other language at the same time: a question in Tamil with English chosen (or the other way) is still answered
+    alsoLang: bothLanguages() ? (S.lang === "ta-IN" ? "en-IN" : "ta-IN") : "",
+    onLevel: level, onHint: (msg) => status(msg),
     onText: (final, interim) => { inp.value = (final + " " + (interim || "")).trim(); },
     onError: (msg) => { failed = true; status(msg); },
     onEnd: (final, alts) => {
@@ -323,7 +326,10 @@ function listen() {
       if (!was) return; // stopped by the person
       inp.value = "";
       const t = String(final || "").trim();
-      if (t) { status(""); ask(t, { voice: true, alts: (alts || []).map((a) => a.text).filter((a) => a && a !== t).slice(0, 4) }); }
+      // the server takes the first hearing that makes sense: the chosen language's guesses, then the other language's
+      const own = (alts || []).filter((a) => !a.extra).map((a) => a.text), other = (alts || []).filter((a) => a.extra).map((a) => a.text);
+      const more = [...new Set([...own.slice(0, 3), ...other.slice(0, 2)])].filter((a) => a && a !== t).slice(0, 4);
+      if (t) { status(""); ask(t, { voice: true, alts: more }); }
       else if (!failed) status(S.lang === "ta-IN" ? "எதுவும் கேட்கவில்லை. மைக்கைத் தொட்டு பேசுங்கள்." : "Did not hear anything. Tap the mic and speak.");
     },
   });
