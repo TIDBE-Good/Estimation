@@ -23,7 +23,7 @@ if (NODE_MAJOR < 20) {
   process.exit(4);
 }
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -111,7 +111,17 @@ const MANAGED = process.env.SENDER_MANAGED === "1";   // started by the app next
 const PARENT_PID = Number(process.env.PARENT_PID || 0);
 mkdirSync(DATA_DIR, { recursive: true });
 
-const log = (...a) => console.log(new Date().toLocaleString("en-IN"), "|", ...a);
+// a sender run by hand (not by the app, which keeps its own log) also writes what it does to sender.log
+const LOG_FILE = MANAGED ? "" : join(DATA_DIR, "sender.log");
+const log = (...a) => {
+  const line = [new Date().toLocaleString("en-IN"), "|", ...a].join(" ");
+  console.log(line);
+  if (!LOG_FILE) return;
+  try {
+    if (statSync(LOG_FILE, { throwIfNoEntry: false })?.size > 1_000_000) renameSync(LOG_FILE, LOG_FILE + ".old");
+    appendFileSync(LOG_FILE, line + "\n");
+  } catch { /* the log is only a help */ }
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const gap = () => GAP_MIN_MS + Math.floor(Math.random() * (GAP_MAX_MS - GAP_MIN_MS));
 
