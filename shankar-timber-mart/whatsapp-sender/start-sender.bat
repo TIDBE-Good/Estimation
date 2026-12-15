@@ -3,6 +3,8 @@ rem WhatsApp sender for the online app (Vercel). Double-click to start; keep thi
 rem First time: asks for the app's address and the sender key (Settings -> WhatsApp in the app).
 title WhatsApp sender - Shankar Timber Mart
 cd /d "%~dp0"
+rem The online app's sender keeps its WhatsApp login apart from the one the app on this computer uses
+if not defined DATA_DIR set "DATA_DIR=%~dp0online-data"
 
 where node >nul 2>nul
 if errorlevel 1 (
@@ -21,7 +23,7 @@ if not exist "node_modules\@whiskeysockets\baileys\package.json" (
   )
 )
 
-if not exist "sender.config.json" (
+if not exist "%DATA_DIR%\sender.config.json" (
   node sender.mjs --setup
   if errorlevel 1 ( pause & exit /b 1 )
 )
@@ -36,7 +38,7 @@ if "%code%"=="3" (
 )
 if "%code%"=="4" ( pause & exit /b 4 )
 if "%code%"=="5" ( rmdir /s /q node_modules & echo Run this again to install WhatsApp afresh. & pause & exit /b 5 )
-if "%code%"=="1" if not exist "sender.config.json" ( pause & exit /b 1 )
+if "%code%"=="1" if not exist "%DATA_DIR%\sender.config.json" ( pause & exit /b 1 )
 echo The sender stopped (code %code%). Starting again in 10 seconds - close this window to stop it.
 timeout /t 10 /nobreak >nul
 goto run

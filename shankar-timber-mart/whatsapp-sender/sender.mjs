@@ -65,7 +65,7 @@ if (process.argv.includes("--setup")) {
   rl.close();
   mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(CONFIG_FILE, JSON.stringify({ app_url: url, sender_key: k }, null, 2));
-  console.log(`\nSaved in ${CONFIG_FILE}. Start the sender now (start-sender.bat, or: node sender.mjs).`);
+  console.log(`\nSaved in ${CONFIG_FILE}. Start the sender now (start-sender.bat).`);
   process.exit(0);
 }
 
@@ -183,7 +183,7 @@ async function app(path, body) {
     } else {
       if (!keyWarned) {
         log("The app refused the sender key (a new key was made in Settings → WhatsApp?). " +
-          "Run  node sender.mjs --setup  with the new key. Trying again every minute…");
+          "Delete sender.config.json and run start-sender.bat again with the new key. Trying again every minute…");
       }
       keyWarned = true;
       keyRefusedUntil = Date.now() + 60_000;

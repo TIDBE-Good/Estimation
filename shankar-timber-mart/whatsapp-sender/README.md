@@ -53,3 +53,4 @@ On a Linux server without Docker: `sh start-sender.sh` (asks for the address and
 | `sender.config.json` | app address and key saved by `--setup` (private, not in git) |
 | `auth/` | the WhatsApp login (private, not in git). Deleting it unlinks the phone. |
 | `sent-log.json` | messages already sent, so none goes twice |
+| `online-data/` | where `start-sender.bat` / `start-sender.sh` keep the files above, apart from a local app's own |

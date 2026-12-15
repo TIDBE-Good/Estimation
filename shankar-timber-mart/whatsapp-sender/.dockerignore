@@ -6,3 +6,4 @@ sent-log.json
 sent-log.json.tmp
 *.bat
 *.sh
+online-data/
