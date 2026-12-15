@@ -13,6 +13,7 @@ Two ways to send:
 Either way a follow-up ends by itself when the estimate is billed, cancelled or deleted, after day 7, or when it is
 stopped by hand (not interested, bought elsewhere ...).
 """
+import base64
 import hashlib
 import json
 import os
@@ -511,6 +512,7 @@ def get_sender():
     if not st["ready"]:
         wa_service.qr_viewed()      # someone is looking at the QR code: the sender keeps it fresh
     st["company_whatsapp"] = get_settings(conn, active_company_id(conn)).get("whatsapp_number") or ""
+    st["app_url"] = request.host_url.rstrip("/")     # what the sender on another computer connects to
     return jsonify(st)
 
 
@@ -585,7 +587,9 @@ def sender_state():
         if state in ("qr", "logged_out") and _get(conn, "wa_sender_command") == "logout":
             _set(conn, "wa_sender_command", "")
     # idle: nobody looks at the QR code, so the sender the app started can stop until it is opened again
-    return jsonify(ok=True, idle=state == "qr" and wa_service.qr_idle())
+    # (a sender on another computer is never told to stop: the app could not start it again)
+    managed = wa_service.is_managed_key(current_app, request.headers.get("X-Sender-Key", ""))
+    return jsonify(ok=True, idle=state == "qr" and managed and wa_service.qr_idle())
 
 
 @sender_bp.get("/outbox")
@@ -765,13 +769,13 @@ def _chat_result(conn, mid, d):
                 conn.execute("DELETE FROM whatsapp_chat WHERE wa_id = ? AND id <> ?", (wa_id, mid))  # its echo
             conn.execute(f"UPDATE whatsapp_chat SET status = 'sent', sent_at = ?, error = NULL, wa_id = ?, {ACK_ONE} "
                          "WHERE id = ?", (now_str(), wa_id, mid))
-            _drop_file(mid)
+            _drop_file(conn, mid)
         elif d.get("retry") and m["status"] == "sending":
             conn.execute("UPDATE whatsapp_chat SET status = 'queued', claimed_at = NULL WHERE id = ?", (mid,))
         elif m["status"] == "sending":
             conn.execute("UPDATE whatsapp_chat SET status = 'failed', error = ? WHERE id = ?",
                          (str(d.get("error") or "Could not send")[:200], mid))
-            _drop_file(mid)
+            _drop_file(conn, mid)
     return jsonify(ok=True)
 
 
@@ -879,7 +883,8 @@ def send_chat(eid):
 # ------------------------------------------------------------------ an estimate / invoice PDF straight to the customer
 # With the company WhatsApp connected, "Send on WhatsApp" on a document sends the PDF itself (with the message as its
 # caption) from the company number: no wa.me page, no downloading and attaching by hand. The PDF is made when the
-# button is pressed (with the user's own rights to see the document) and kept until it is sent.
+# button is pressed (with the user's own rights to see the document) and kept in the database until it is sent (not on
+# disk: on Vercel each request may run on another machine, and its disk is wiped).
 DOC_KINDS = ("estimate", "invoice")
 FILE_KEEP_HOURS = 30
 
@@ -892,16 +897,20 @@ def _file_path(cid):
     return _files_dir() / f"c{int(cid)}.pdf"
 
 
-def _drop_file(cid):
+def _drop_file(conn, cid):
+    conn.execute("UPDATE whatsapp_chat SET file_data = NULL WHERE id = ?", (cid,))
     try:
-        os.remove(_file_path(cid))
+        os.remove(_file_path(cid))      # left by an older version of the app
     except OSError:
         pass
 
 
 def _tidy_files(conn):
     """PDFs whose message is sent, failed or gone (and any left over for over a day)."""
-    folder = _files_dir()
+    old_day = (now() - timedelta(hours=FILE_KEEP_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute("UPDATE whatsapp_chat SET file_data = NULL WHERE file_data IS NOT NULL AND "
+                 "(status NOT IN ('queued','sending') OR created_at < ?)", (old_day,))
+    folder = _files_dir()      # PDFs an older version of the app kept on disk
     try:
         names = os.listdir(folder)
     except OSError:
@@ -927,7 +936,7 @@ def wa_status():
     conn = get_db()
     _wake_sender()
     st = sender_status(conn)
-    return jsonify(ready=st["ready"] and wa_service.supported(), state=st["state"], me=st["me"])
+    return jsonify(ready=st["ready"], state=st["state"], me=st["me"])
 
 
 @bp.post("/send-doc")
@@ -949,22 +958,16 @@ def send_doc():
     body = str(d.get("body") or "").strip()
     if len(body) > 1000:
         raise ApiError("Keep the message under 1000 letters", field="wa_text")
-    if not wa_service.supported():
-        raise ApiError("WhatsApp cannot send from this server. Use “Open chat + download PDF”.", 409)
     data, name = document_file(conn, kind, doc_id)     # 404 when this user may not see the document
     if not sender_status(conn)["ready"]:
         raise ApiError("The company WhatsApp is not connected. Connect it in Settings → WhatsApp, or use "
                        "“Open chat + download PDF”.", 409)
     eid = doc_id if kind == "estimate" else None
-    folder = _files_dir()
-    folder.mkdir(parents=True, exist_ok=True)
-    with tx(conn):
+    with tx(conn):      # the PDF is saved with the message, so the sender never sees one without the other
         cid = conn.execute("INSERT INTO whatsapp_chat(phone, direction, body, status, estimate_id, created_by, "
-                           "created_at, file_name, file_ref) VALUES (?, 'out', ?, 'queued', ?, ?, ?, ?, ?)",
-                           (phone, body, eid, g.user["id"], now_str(), name, f"{kind}:{doc_id}")).lastrowid
-        tmp = folder / f"c{cid}.pdf.tmp"
-        tmp.write_bytes(data)
-        os.replace(tmp, _file_path(cid))     # written before the message can be picked up (the commit below)
+                           "created_at, file_name, file_ref, file_data) VALUES (?, 'out', ?, 'queued', ?, ?, ?, ?, ?, ?)",
+                           (phone, body, eid, g.user["id"], now_str(), name, f"{kind}:{doc_id}",
+                            base64.b64encode(data).decode("ascii"))).lastrowid
         audit("whatsapp_doc", kind, doc_id, f"{name} sent on WhatsApp to +{phone}", conn=conn)
     _wake_sender()
     return jsonify(ok=True, id=cid, phone=phone, file_name=name)
@@ -986,12 +989,16 @@ def message_status(cid):
 def sender_file(cid):
     """The PDF of a queued chat message, for the sender to attach."""
     conn = get_db()
-    m = row(conn, "SELECT id, file_name FROM whatsapp_chat WHERE id = ? AND direction = 'out' AND status IN "
+    m = row(conn, "SELECT id, file_name, file_data FROM whatsapp_chat WHERE id = ? AND direction = 'out' AND status IN "
                   "('queued','sending') AND file_name IS NOT NULL", (cid,))
-    try:
-        data = _file_path(cid).read_bytes() if m else None
-    except OSError:
-        data = None
+    data = None
+    if m and m["file_data"]:
+        data = base64.b64decode(m["file_data"])
+    elif m:
+        try:
+            data = _file_path(cid).read_bytes()     # queued by an older version of the app
+        except OSError:
+            data = None
     if not data:
         raise ApiError("The PDF of this message is not there any more", 404)
     return Response(data, mimetype="application/pdf", headers={"Cache-Control": "no-store"})

@@ -80,7 +80,7 @@ def migrate(conn):
     # WhatsApp ticks (sent / delivered / read) and read receipts for the customers' messages
     for table, extra in (("whatsapp_outbox", (("wa_id", "TEXT"),)),
                          ("whatsapp_chat", (("remote_jid", "TEXT"), ("receipt_at", "TEXT"), ("file_name", "TEXT"),
-                                           ("file_ref", "TEXT")))):
+                                           ("file_ref", "TEXT"), ("file_data", "TEXT")))):
         tcols = table_columns(conn, table)
         if not tcols:
             continue

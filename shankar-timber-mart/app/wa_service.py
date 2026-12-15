@@ -5,7 +5,12 @@ phone, and that's it. The sender stops when the app stops, and is started again 
 is linked. While nobody looks at the QR code, a sender that is not linked stops itself (it is started again when the
 QR code is opened).
 
-Needs Node.js on the computer that runs the app. It cannot run on a serverless host (Vercel): there the page says so.
+Needs Node.js on the computer that runs the app.
+
+On a serverless host (Vercel) the app cannot keep a program running, so the sender runs on another computer that is
+always on (the shop computer or a small cloud server) and reaches the app over the internet with a sender key made in
+Settings → WhatsApp: that is the "remote" mode. Everything else (QR code, follow-ups, chats, PDFs, ticks) works the
+same, because the sender and the app only talk through the database.
 """
 import os
 import secrets
@@ -32,8 +37,14 @@ _last_qr_view = 0.0
 _base_url = None
 
 
+def remote():
+    """The sender runs on another computer (always on Vercel; WA_SENDER_REMOTE=1 asks for it anywhere else)."""
+    return bool(os.environ.get("VERCEL")) or os.environ.get("WA_SENDER_REMOTE", "").strip().lower() in ("1", "true", "yes")
+
+
 def supported():
-    return not os.environ.get("VERCEL") and (SENDER_DIR / "sender.mjs").exists()
+    """The app can start the sender itself, next to it."""
+    return not remote() and (SENDER_DIR / "sender.mjs").exists()
 
 
 def _instance(app):
@@ -100,6 +111,8 @@ def _last_log_line(app):
 
 def status(app=None):
     """What the app knows about starting the sender (shown while it is not online yet)."""
+    if remote():
+        return {"phase": "remote", "error": ""}
     if not supported():
         return {"phase": "unsupported", "error": ""}
     if _phase == "installing":

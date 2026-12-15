@@ -1318,6 +1318,43 @@ def test_send_invoice_pdf_straight_on_whatsapp(admin, app, tmp_path):
                                                        "phone": "8976347623"}).status_code == 404
 
 
+def test_whatsapp_works_online_with_sender_on_another_computer(admin, app, tmp_path, monkeypatch):
+    """Online (Vercel): the app cannot run the sender, so one on another computer connects with a sender key.
+    The QR code, the connection and PDFs all go through the database (Vercel's disk is not shared or kept)."""
+    monkeypatch.setenv("VERCEL", "1")
+    ids = set_prices(admin)
+    item = {"product_id": ids["flush"], "variant_id": ids["flush32"], "qty": 1, "length": 7, "width": 3}
+    cust = new_customer(admin, name="Online", phone="8976347624")
+    inv = admin.ok("post", f"/api/estimates/{admin.ok('post', '/api/estimates', {'customer_id': cust['id'], 'items': [item]})['estimate']['id']}/convert", {})["invoice"]
+    st = admin.ok("get", "/api/followups/sender")
+    assert st["phase"] == "remote" and st["has_key"] is False and st["online"] is False
+    assert st["app_url"].startswith("http")
+    H = {"X-Sender-Key": admin.ok("post", "/api/followups/sender/key", {})["key"]}
+    sender = app.test_client()
+    # the remote sender shows its QR code: it is never told to stop while nobody looks at it
+    qr = "data:image/png;base64,AAAA"
+    r = sender.post("/api/wa-sender/state", json={"state": "qr", "qr": qr}, headers=H).get_json()
+    assert r["idle"] is False
+    st = admin.ok("get", "/api/followups/sender")
+    assert st["has_key"] and st["online"] and st["qr"] == qr and st["phase"] == "remote"
+    # linked: documents go straight from the app, the PDF kept in the database
+    sender.post("/api/wa-sender/state", json={"state": "open", "me": "918925845871"}, headers=H)
+    assert admin.ok("get", "/api/followups/wa-status")["ready"] is True
+    r = admin.req("post", "/api/followups/send-doc", {"kind": "invoice", "id": inv["id"], "phone": "8976347624"})
+    assert r.status_code == 200
+    out = sender.get("/api/wa-sender/outbox", headers=H).get_json()["items"]
+    pdf = sender.get(f"/api/wa-sender/file/{out[0]['id']}", headers=H)
+    assert pdf.status_code == 200 and pdf.data.startswith(b"%PDF")
+    assert not (tmp_path / "wa_files").exists()
+    sender.post("/api/wa-sender/result", json={"id": out[0]["id"], "kind": "chat", "ok": True, "wa_id": "V1"}, headers=H)
+    with app.app_context():
+        from app.db import get_db
+        assert get_db().execute("SELECT file_data FROM whatsapp_chat WHERE id = ?", (out[0]["id"],)).fetchone()[0] is None
+    # an old key stops working once a new one is made
+    admin.ok("post", "/api/followups/sender/key", {})
+    assert sender.get("/api/wa-sender/outbox", headers=H).status_code == 401
+
+
 def test_whatsapp_followups_sent_automatically(admin, app):
     from datetime import datetime, timedelta
     ids = set_prices(admin)

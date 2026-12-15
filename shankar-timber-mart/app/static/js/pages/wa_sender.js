@@ -1,5 +1,6 @@
 // Settings → WhatsApp: link the company WhatsApp number to the app by scanning a QR code with the company phone,
-// and choose when the follow-up messages go and for how many days. The app runs the WhatsApp connection itself.
+// and choose when the follow-up messages go and for how many days. On the shop computer the app runs the WhatsApp
+// connection itself; online (Vercel) it runs on a computer that stays on, set up here with a sender key.
 import { api } from "../api.js";
 import { icon } from "../icons.js";
 import { busy, confirmDialog, esc, isAdmin, showError, toast } from "../ui.js";
@@ -21,9 +22,15 @@ export function mountSender(el) {
   let st = null;
   let timer = null;
   let qrShown = false;     // the QR code is shown only after a click on its box
+  let newKey = "";         // a sender key just made: shown until the page is left (it cannot be read again)
+  let remoteOpen = null;   // the sender setup box opened / closed by hand (null: open while something is missing)
 
   function waiting() {
     switch (st.phase) {
+      case "remote":
+        if (!st.has_key) return ["off", "WhatsApp sender not set up yet", isAdmin() ? "The online app sends WhatsApp through a small program on a computer that stays on. Follow the steps below." : "Ask the admin to set up the WhatsApp sender (Settings → WhatsApp)."];
+        if (!st.online) return ["off", "WhatsApp sender is not running", `${st.last_seen ? `Last seen ${esc(st.last_seen)}. ` : ""}Start it on the computer that sends WhatsApp (<b>start-sender.bat</b>). Messages wait and go out as soon as it runs.`];
+        return ["wait", "Connecting to WhatsApp…", "This takes a few seconds."];
       case "unsupported": return ["off", "Not available on this online server", "Open the app on the shop computer (where it is installed) to link WhatsApp."];
       case "no_node": return ["off", "One-time setup needed on this computer", `Install <b>Node.js</b> (LTS) from <a href="https://nodejs.org" target="_blank" rel="noopener">nodejs.org</a>, then open this page again.`];
       case "busy": return ["off", "WhatsApp is in use by another copy of the app", "Only one copy of the app on this computer can connect WhatsApp. Use that copy, or close it."];
@@ -79,6 +86,54 @@ export function mountSender(el) {
           await api.put("/api/followups/sender", { logout: true });
           toast("Unlinking — a new QR code appears in a few seconds", "ok");
         } catch (err) { showError(el, err); }
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- online app: the sender on another computer
+  function remoteHTML() {
+    if (st.phase !== "remote" || !isAdmin()) return "";
+    const open = (remoteOpen ?? (!st.has_key || !st.online || !!newKey)) ? " open" : "";
+    const keyPart = newKey
+      ? `<div class="field"><label for="wa-key">Sender key <span class="muted small">(shown only now — copy it)</span></label>
+          <div style="display:flex;gap:8px"><input id="wa-key" class="input" readonly value="${esc(newKey)}" data-nohelper style="font-family:monospace">
+          <button type="button" class="btn" data-copy="${esc(newKey)}">${icon("copy")} Copy</button></div></div>`
+      : `<p class="small muted" style="margin:0">${st.has_key ? "A sender key was made earlier. Make a new one only if it was lost — the sender using the old key stops." : "No sender key yet."}</p>`;
+    return `<details class="wa-remote"${open} style="margin-top:14px;border:1px solid var(--border);border-radius:14px;padding:12px 14px">
+      <summary style="cursor:pointer;font-weight:600">${icon("settings")} WhatsApp sender for the online app</summary>
+      <ol class="small" style="margin:10px 0;padding-left:20px;display:grid;gap:6px">
+        <li>On a computer that stays on, install <a href="https://nodejs.org" target="_blank" rel="noopener">Node.js</a> (LTS) and copy the app's <b>whatsapp-sender</b> folder to it.</li>
+        <li>Double-click <b>start-sender.bat</b>. When it asks, paste the app address and the sender key below.</li>
+        <li>The QR code then appears on this page: scan it with the company phone.</li></ol>
+      <div class="field"><label for="wa-url">App address</label>
+        <div style="display:flex;gap:8px"><input id="wa-url" class="input" readonly value="${esc(st.app_url || location.origin)}" data-nohelper>
+        <button type="button" class="btn" data-copy="${esc(st.app_url || location.origin)}">${icon("copy")} Copy</button></div></div>
+      ${keyPart}
+      <button type="button" class="btn${st.has_key ? "" : " btn-primary"}" data-make-key style="margin-top:8px">${icon("key")} ${st.has_key ? "Make a new sender key" : "Make sender key"}</button>
+      <p class="small muted" style="margin:8px 0 0">No shop computer on all day? The sender can also run on a cloud server — see <b>whatsapp-sender/README.md</b>.</p>
+    </details>`;
+  }
+
+  function drawRemote() {
+    const box = el.querySelector("[data-wa-remote]");
+    if (!box) return;
+    box.innerHTML = remoteHTML();
+    const d = box.querySelector("details");
+    d?.addEventListener("toggle", () => { remoteOpen = d.open; });
+    box.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy); toast("Copied", "ok"); }
+      catch { b.previousElementSibling?.select?.(); toast("Select the text and copy it (Ctrl+C)", "info"); }
+    }));
+    box.querySelector("[data-make-key]")?.addEventListener("click", async (e) => {
+      if (st.has_key && !(await confirmDialog({ title: "Make a new sender key?", message: "The WhatsApp sender using the old key stops until the new key is put in it (run <b>start-sender.bat</b> again after deleting <b>sender.config.json</b>, or <b>node sender.mjs --setup</b>).", ok: "Make new key", danger: true }))) return;
+      busy(e.currentTarget, async () => {
+        try {
+          newKey = (await api.post("/api/followups/sender/key", {})).key;
+          remoteOpen = true;
+          st = { ...st, has_key: true };
+          drawRemote();
+          toast("Sender key made — copy it now", "ok");
+        } catch (err) { showError(box, err); }
       });
     });
   }
@@ -169,12 +224,14 @@ export function mountSender(el) {
   function drawAll() {
     el.innerHTML = `<h3 style="margin-bottom:12px">${icon("chat")} WhatsApp <small class="ta muted" lang="ta">வாட்ஸ்அப்</small></h3>
       <div data-wa-live></div>
+      <div data-wa-remote></div>
       <div class="wa-body"><div class="wa-qr-col" data-wa-qr></div>${settingsHTML()}</div>`;
     bindSettings();
     drawLive();
+    drawRemote();
   }
 
-  const KEYS = ["state", "ready", "qr", "me", "phase"];
+  const KEYS = ["state", "ready", "qr", "me", "phase", "has_key", "online"];
   async function refresh() {
     clearTimeout(timer);
     if (!el.isConnected) return;
@@ -186,7 +243,7 @@ export function mountSender(el) {
       const onlyQr = !first && st.qr && next.qr && !qrShown && KEYS.every((k) => k === "qr" || (next[k] ?? null) === (st[k] ?? null));
       st = { ...next, send_time: first ? next.send_time : st.send_time, days: first ? next.days : st.days };
       if (first) drawAll();
-      else if (changed && !onlyQr) drawLive();
+      else if (changed && !onlyQr) { drawLive(); drawRemote(); }
     } catch (err) {
       if (!st) { el.innerHTML = `<h3>${icon("chat")} WhatsApp</h3>`; showError(el, err); }
     }

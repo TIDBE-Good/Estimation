@@ -1,0 +1,8 @@
+node_modules
+auth
+sender.config.json
+sender.lock
+sent-log.json
+sent-log.json.tmp
+*.bat
+*.sh

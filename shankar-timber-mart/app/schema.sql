@@ -370,7 +370,9 @@ CREATE TABLE IF NOT EXISTS whatsapp_chat (
     remote_jid  TEXT,                       -- in: the chat's WhatsApp address, to send the customer a read receipt
     receipt_at  TEXT,                       -- in: when the customer was shown blue ticks for it
     file_name   TEXT,                       -- out: a PDF sent with the message (the text is its caption)
-    file_ref    TEXT                        -- out: which document it is, e.g. invoice:12
+    file_ref    TEXT,                       -- out: which document it is, e.g. invoice:12
+    file_data   TEXT                        -- out: the PDF (base64) until it is sent: kept in the database, not on
+                                            --      disk, so it works on Vercel too (cleared once sent or failed)
 );
 CREATE INDEX IF NOT EXISTS ix_whatsapp_chat_phone ON whatsapp_chat(phone, id);
 

@@ -6,8 +6,13 @@
 // It also passes on WhatsApp's receipts, so the app shows the ticks as WhatsApp does (✓ sent, ✓✓ delivered,
 // blue ✓✓ read), and tells WhatsApp when a customer's message was opened in the app (the customer sees blue ticks).
 //
-// The app starts and stops this program by itself (app/wa_service.py): there is nothing to run by hand.
-// It gets the app's address and its key from the app (APP_URL, SENDER_KEY).
+// Two ways to run it:
+//  * Next to the app on the shop computer: the app starts and stops it by itself (app/wa_service.py) and gives it
+//    the app's address and its key (APP_URL, SENDER_KEY). Nothing to run by hand.
+//  * With the app online (Vercel), which cannot keep a program running: run it on a computer that stays on (the shop
+//    computer, or a small cloud server). `node sender.mjs --setup` asks once for the app's address and the sender key
+//    (Settings → WhatsApp in the app) and keeps them in sender.config.json; start-sender.bat / start-sender.sh /
+//    the Dockerfile then keep it running. See README.md.
 //
 // Exit codes the app understands: 3 = another copy already runs, 4 = Node.js too old, 5 = not installed completely.
 
@@ -18,9 +23,51 @@ if (NODE_MAJOR < 20) {
   process.exit(4);
 }
 
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+// where the WhatsApp login, the lock and the sent-log are kept (a cloud server points DATA_DIR at its lasting disk)
+const DATA_DIR = resolve(HERE, String(process.env.DATA_DIR || "").trim() || ".");
+const CONFIG_FILE = join(DATA_DIR, "sender.config.json");
+
+function readConfig() {
+  try { return JSON.parse(readFileSync(CONFIG_FILE, "utf8")); } catch { return {}; }
+}
+
+// ------------------------------------------------------------------ one-time setup: node sender.mjs --setup
+if (process.argv.includes("--setup")) {
+  const { createInterface } = await import("node:readline");
+  const rl = createInterface({ input: process.stdin, terminal: false });
+  const lines = rl[Symbol.asyncIterator]();
+  const ask = async (q) => {
+    process.stdout.write(q);
+    const { value, done } = await lines.next();
+    if (done) { console.log("\nSetup stopped."); process.exit(1); }
+    return String(value);
+  };
+  const old = readConfig();
+  console.log("\nWhatsApp sender — setup");
+  console.log("In the app, open Settings → WhatsApp: it shows the app's address and makes the sender key.\n");
+  let url = "";
+  while (!/^https?:\/\/[^\s/]+/i.test(url)) {
+    url = (await ask(`App address${old.app_url ? ` [${old.app_url}]` : ""}: `)).trim() || old.app_url || "";
+    url = url.replace(/\/+$/, "");
+    if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+  }
+  let k = "";
+  while (!/^wa_\S{20,}$/.test(k)) {
+    k = (await ask(`Sender key (starts with wa_)${old.sender_key ? " [keep the saved key]" : ""}: `)).trim()
+      || old.sender_key || "";
+    if (!/^wa_\S{20,}$/.test(k)) console.log("That is not a sender key. Copy it from Settings → WhatsApp → Sender key.");
+  }
+  rl.close();
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(CONFIG_FILE, JSON.stringify({ app_url: url, sender_key: k }, null, 2));
+  console.log(`\nSaved in ${CONFIG_FILE}. Start the sender now (start-sender.bat, or: node sender.mjs).`);
+  process.exit(0);
+}
 
 // loaded after the Node.js check above, so an old Node.js gets a clear message instead of a crash
 let baileys, pino, QRCode;
@@ -37,10 +84,9 @@ const makeWASocket = baileys.default?.default || baileys.default || baileys.make
 const { Browsers, DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState, normalizeMessageContent,
   generateMessageIDV2 } = baileys;
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const AUTH_DIR = join(HERE, "auth");
-const LOCK_FILE = join(HERE, "sender.lock");
-const JOURNAL_FILE = join(HERE, "sent-log.json");   // messages already sent: never sent twice
+const AUTH_DIR = join(DATA_DIR, "auth");
+const LOCK_FILE = join(DATA_DIR, "sender.lock");
+const JOURNAL_FILE = join(DATA_DIR, "sent-log.json");   // messages already sent: never sent twice
 const HEARTBEAT_MS = 20_000;     // tell the app we are alive
 const POLL_MS = 4_000;           // look for messages to send (chat messages typed in the app go within seconds)
 const CHAT_GAP_MS = 1_500;       // between two chat messages
@@ -53,11 +99,17 @@ function fail(msg, code = 1) {
   process.exit(code);
 }
 
-// ------------------------------------------------------------------ settings (given by the app)
-const appUrl = String(process.env.APP_URL || "").trim().replace(/\/+$/, "");
-const key = String(process.env.SENDER_KEY || "").trim();
-if (!/^https?:\/\//i.test(appUrl) || !key) fail("This program is started by the app itself: open Settings → WhatsApp in the app.");
+// ------------------------------------------------------------------ settings (given by the app, or saved by --setup)
+const saved = readConfig();
+const appUrl = String(process.env.APP_URL || saved.app_url || "").trim().replace(/\/+$/, "");
+const key = String(process.env.SENDER_KEY || saved.sender_key || "").trim();
+if (!/^https?:\/\//i.test(appUrl) || !key) {
+  fail("The app's address and the sender key are not set. Run:  node sender.mjs --setup\n" +
+    "(or set APP_URL and SENDER_KEY). Both are shown in the app: Settings → WhatsApp.");
+}
+const MANAGED = process.env.SENDER_MANAGED === "1";   // started by the app next to it
 const PARENT_PID = Number(process.env.PARENT_PID || 0);
+mkdirSync(DATA_DIR, { recursive: true });
 
 const log = (...a) => console.log(new Date().toLocaleString("en-IN"), "|", ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -113,7 +165,9 @@ function saveJournal() {
 
 // ------------------------------------------------------------------ talking to the app
 let keyWarned = false;
+let keyRefusedUntil = 0;     // a sender on another computer with a wrong key asks again only once a minute
 async function app(path, body) {
+  if (Date.now() < keyRefusedUntil) throw new Error("wrong key");
   const res = await fetch(appUrl + "/api/wa-sender" + path, {
     method: body === undefined ? "GET" : "POST",
     headers: { "X-Sender-Key": key, "Content-Type": "application/json" },
@@ -122,9 +176,18 @@ async function app(path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) {
-    if (!keyWarned) log("The app refused the key of this sender — it stops; the app starts a new one by itself.");
-    keyWarned = true;
-    shutdown(1, false);
+    if (MANAGED) {
+      if (!keyWarned) log("The app refused the key of this sender — it stops; the app starts a new one by itself.");
+      keyWarned = true;
+      shutdown(1, false);
+    } else {
+      if (!keyWarned) {
+        log("The app refused the sender key (a new key was made in Settings → WhatsApp?). " +
+          "Run  node sender.mjs --setup  with the new key. Trying again every minute…");
+      }
+      keyWarned = true;
+      keyRefusedUntil = Date.now() + 60_000;
+    }
     throw new Error("wrong key");
   }
   keyWarned = false;
